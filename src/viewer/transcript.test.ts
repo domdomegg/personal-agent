@@ -91,6 +91,18 @@ test('a successful send renders as a delivered reply', async () => {
 	]);
 });
 
+test('a send whose output was muted is a reply with no delivery verdict, not a failure', async () => {
+	// `curl … >/dev/null` leaves an empty tool result: nothing says it failed.
+	const path = write([
+		toolUse('t1', 'Bash', {command: `${SEND_COMMAND} >/dev/null`}),
+		toolResult('t1', ''),
+	]);
+	const entries = await readTranscript(path);
+	expect(entries).toEqual([
+		expect.objectContaining({kind: 'reply', text: 'hello adam', failed: false}),
+	]);
+});
+
 test('a failed send renders as an undelivered reply', async () => {
 	const path = write([
 		toolUse('t1', 'Bash', {command: SEND_COMMAND}),
