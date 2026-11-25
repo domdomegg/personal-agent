@@ -493,6 +493,11 @@ export function imageMediaType(base64: string): string | undefined {
  * reply, with the text the viewer recorded when it was sent; if that is gone
  * (older than the store), fall back to whatever the command line yields.
  */
+/** True when a tool result carries any text at all; a muted command leaves none. */
+function hasOutput(result: string | undefined): boolean {
+	return (result ?? '').trim().length > 0;
+}
+
 function upgradeWebReply(call: Entry & {kind: 'tool'}, replyText: TranscriptOptions['replyText']): void {
 	const id = call.result === undefined ? undefined : WEB_REPLY_ID.exec(call.result)?.[1];
 	if (!id) {
@@ -500,7 +505,7 @@ function upgradeWebReply(call: Entry & {kind: 'tool'}, replyText: TranscriptOpti
 	}
 
 	const text = replyText?.(id) ?? extractSend({command: call.input}) ?? '(web reply — text not recorded)';
-	const failed = call.failed === true || !call.result?.includes('"success":true');
+	const failed = call.failed === true || (hasOutput(call.result) && !call.result?.includes('"success":true'));
 	const upgraded = call as Partial<Entry & {kind: 'tool'}>;
 	delete upgraded.name;
 	delete upgraded.input;
@@ -512,9 +517,10 @@ function upgradeWebReply(call: Entry & {kind: 'tool'}, replyText: TranscriptOpti
 function applyResult(call: Entry & {kind: 'tool' | 'reply'}, result: Block, replyText?: TranscriptOptions['replyText']): void {
 	call.result = flatten(result.content).slice(0, 4000);
 	// For a reply row, "failed" means undelivered: the send tool reports
-	// {"success":true,...} on stdout only when it went through.
+	// {"success":true,...} on stdout only when it went through. Empty output
+	// (the agent muted the command) says nothing either way, so it is not an error.
 	call.failed = call.kind === 'reply'
-		? result.is_error === true || !call.result.includes('"success":true')
+		? result.is_error === true || (hasOutput(call.result) && !call.result.includes('"success":true'))
 		: result.is_error === true;
 
 	if (call.kind === 'tool') {
