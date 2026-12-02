@@ -26,6 +26,19 @@ if [ -z "$pid" ]; then
 	pid=0
 fi
 
+# The relaunch below works by signalling the running agent. Since the host's
+# 2026-11-20 AppArmor change, kill(2) to any process inside this container
+# returns EPERM (even to a child of the calling shell), which left five
+# "restarting to apply" commits (30 Nov - 2 Dec) running the old config while
+# the relaunch died on EADDRINUSE. Probe with a harmless signal to ourselves
+# and fail loudly: the working path is then
+#   kubectl rollout restart deploy/personal-agent-deployment
+if ! kill -CONT $$ 2>/dev/null; then
+	echo "cannot signal processes in this container (kill -CONT self: EPERM); a self-restart would fail silently" >&2
+	echo "use: kubectl rollout restart deploy/personal-agent-deployment" >&2
+	exit 1
+fi
+
 # Build before killing anything: a compile error should leave the running
 # agent alone rather than take it down with nothing to come back to.
 npm run build >/dev/null
