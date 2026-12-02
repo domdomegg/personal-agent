@@ -50,12 +50,21 @@ date -u +%Y-%m-%dT%H:%M:%SZ > .restart-pending
 			sleep \${AGENT_RESTART_GRACE:-20}
 
 			kill -TERM '$pid' 2>/dev/null || true
-			# Then wait for exit; drain() gives in-flight sends ~5s.
+			# Then wait for exit. On SIGTERM the agent stops taking work but
+			# finishes the turn it is in, which can take minutes when the
+			# owner keeps replying mid-task (2026-12-02: a 30s cap here ran
+			# out, the relaunch hit EADDRINUSE on the viewer port and died,
+			# and the old process carried on with the stale config). Wait
+			# long, and never launch a second agent alongside a live one.
 			i=0
-			while kill -0 '$pid' 2>/dev/null && [ \$i -lt 30 ]; do
+			while kill -0 '$pid' 2>/dev/null && [ \$i -lt \${AGENT_RESTART_WAIT:-900} ]; do
 				sleep 1
 				i=\$((i + 1))
 			done
+			if kill -0 '$pid' 2>/dev/null; then
+				echo \"\$(date -u +%Y-%m-%dT%H:%M:%SZ) old agent pid $pid still alive after \${i}s; not relaunching (.restart-pending left stale)\" >&2
+				exit 1
+			fi
 		fi
 		cd '$ROOT'
 		exec node ./dist/main.js
