@@ -10,6 +10,7 @@ import type {Channel, Config} from './types.js';
 import {Runner} from './runner.js';
 import {Dispatcher} from './dispatcher.js';
 import {Scheduler} from './scheduler.js';
+import {loadSchedule} from './config.js';
 import {createMcpCaller, type McpCaller} from './mcp.js';
 import {createWhatsappChannel, WHATSAPP_CHANNEL_ID} from './channels/whatsapp.js';
 import {startViewer} from './viewer/server.js';
@@ -24,13 +25,15 @@ export {Runner} from './runner.js';
 export {Dispatcher} from './dispatcher.js';
 export {Scheduler} from './scheduler.js';
 export {
-	loadConfig, writeConfig, defaultConfig,
+	loadConfig, loadSchedule, writeConfig, defaultConfig,
 } from './config.js';
 export {createMcpCaller} from './mcp.js';
 
 export type AgentOptions = {
 	config: Config;
 	statePath: string;
+	/** When set, the schedule is re-read from this file every minute. */
+	configPath?: string | undefined;
 	/** Tests pass fakes; otherwise built from config. */
 	channels?: Channel[] | undefined;
 	call?: McpCaller | undefined;
@@ -132,8 +135,9 @@ export function createAgent(options: AgentOptions): Agent {
 
 	holder.dispatcher = dispatcher;
 
+	const {configPath} = options;
 	const scheduler = new Scheduler({
-		entries: config.schedule,
+		entries: configPath ? () => loadSchedule(configPath) : config.schedule,
 		timezone: config.timezone,
 		log,
 		async onFire(event) {

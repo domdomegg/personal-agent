@@ -8,7 +8,13 @@
 import type {AgentEvent, ScheduleEntry} from './types.js';
 
 export type SchedulerOptions = {
-	entries: ScheduleEntry[];
+	/**
+	 * The entries, or a function that loads them. A function is called on every
+	 * tick, so edits to the config file take effect within a minute without a
+	 * restart. If it throws, the last entries that loaded keep running and the
+	 * error is logged.
+	 */
+	entries: ScheduleEntry[] | (() => ScheduleEntry[]);
 	/** IANA zone the cron expressions are evaluated in; system zone if unset. */
 	timezone?: string | undefined;
 	onFire: (event: AgentEvent) => Promise<void>;
@@ -19,8 +25,32 @@ export const SCHEDULE_CHANNEL_ID = 'schedule';
 
 export class Scheduler {
 	private timer: NodeJS.Timeout | undefined;
+	private lastGood: ScheduleEntry[] = [];
+	private lastError: string | undefined;
 
 	constructor(private readonly options: SchedulerOptions) {}
+
+	/** The current entries: reloaded if `entries` is a function. */
+	currentEntries(): ScheduleEntry[] {
+		const {entries} = this.options;
+		if (typeof entries !== 'function') {
+			return entries;
+		}
+
+		try {
+			this.lastGood = entries();
+			this.lastError = undefined;
+		} catch (error) {
+			const message = error instanceof Error ? error.message : String(error);
+			// Log each distinct failure once, not every minute.
+			if (message !== this.lastError) {
+				this.options.log?.('SCHEDULE RELOAD FAILED: keeping the previous schedule', {error: message});
+				this.lastError = message;
+			}
+		}
+
+		return this.lastGood;
+	}
 
 	start(): void {
 		this.stop();
@@ -44,7 +74,7 @@ export class Scheduler {
 
 	/** Fire every entry matching `now`. Exposed for tests. */
 	async fireDue(now: Date): Promise<void> {
-		for (const entry of this.options.entries) {
+		for (const entry of this.currentEntries()) {
 			if (!matches(entry.cron, now, this.options.timezone)) {
 				continue;
 			}

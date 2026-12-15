@@ -24,7 +24,9 @@ if (warning) {
 	log('CONFIG WARNING', warning);
 }
 
-const agent = createAgent({config, statePath, log});
+const agent = createAgent({
+	config, statePath, configPath, log,
+});
 agent.start();
 
 // Every boot wakes the agent with the facts of its own start. A marker left

@@ -1,5 +1,10 @@
+import {mkdtempSync, writeFileSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
 import {describe, test, expect} from 'vitest';
-import {matches} from './scheduler.js';
+import {matches, Scheduler} from './scheduler.js';
+import {loadSchedule} from './config.js';
+import type {AgentEvent} from './types.js';
 
 // 2026-08-06 is a Thursday (day 4).
 const thursday0900 = new Date(2026, 7, 6, 9, 0);
@@ -64,5 +69,52 @@ describe('cron matching', () => {
 		test('without a zone the system clock is used, as before', () => {
 			expect(matches('0 9 * * 4', thursday0900)).toBe(true);
 		});
+	});
+});
+
+// Changing a reminder used to need a restart (and a marker commit): the
+// schedule was read once at startup. Now it is re-read on every tick.
+describe('schedule reload', () => {
+	const configFile = (schedule: unknown): string => JSON.stringify({sessionId: 's', workingDirectory: '/w', schedule});
+
+	test('edits to the config file take effect on the next tick, without a restart', async () => {
+		const path = join(mkdtempSync(join(tmpdir(), 'sched-')), 'agent.config.json');
+		writeFileSync(path, configFile([{id: 'a', cron: '0 9 * * *', prompt: 'first'}]));
+		const fired: AgentEvent[] = [];
+		const scheduler = new Scheduler({
+			entries: () => loadSchedule(path), async onFire(event) {
+				fired.push(event);
+			},
+		});
+
+		await scheduler.fireDue(thursday0900);
+		writeFileSync(path, configFile([{id: 'b', cron: '5 9 * * *', prompt: 'second'}]));
+		await scheduler.fireDue(thursday0905);
+
+		expect(fired.map((event) => event.text)).toEqual(['first', 'second']);
+	});
+
+	test('a broken config keeps the previous schedule and logs loudly', async () => {
+		const path = join(mkdtempSync(join(tmpdir(), 'sched-')), 'agent.config.json');
+		writeFileSync(path, configFile([{id: 'a', cron: '* * * * *', prompt: 'kept'}]));
+		const fired: string[] = [];
+		const logs: string[] = [];
+		const scheduler = new Scheduler({
+			entries: () => loadSchedule(path),
+			async onFire(event) {
+				fired.push(event.text);
+			},
+			log(message) {
+				logs.push(message);
+			},
+		});
+
+		await scheduler.fireDue(thursday0900);
+		writeFileSync(path, '{ not json');
+		await scheduler.fireDue(thursday0905);
+		await scheduler.fireDue(thursday0905);
+
+		expect(fired).toEqual(['kept', 'kept', 'kept']);
+		expect(logs.filter((message) => message.includes('SCHEDULE RELOAD FAILED'))).toHaveLength(1);
 	});
 });

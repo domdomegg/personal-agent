@@ -79,6 +79,15 @@ export function loadConfig(path: string): LoadResult {
 	}
 }
 
+/**
+ * Just the schedule, read fresh from the file. Throws if the file does not
+ * parse, so the scheduler can keep its previous entries rather than silently
+ * dropping them.
+ */
+export function loadSchedule(path: string): Config['schedule'] {
+	return parse(readFileSync(path, 'utf8')).schedule;
+}
+
 export function writeConfig(path: string, config: Config): void {
 	writeFileSync(path, `${JSON.stringify(config, undefined, '\t')}\n`);
 }
