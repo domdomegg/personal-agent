@@ -114,6 +114,30 @@ test('a failed send renders as an undelivered reply', async () => {
 	]);
 });
 
+// The all-Go WhatsApp bridge answers without a success flag; every WhatsApp
+// reply rendered as "not delivered" until the message id counted (2026-12-15).
+test('a WhatsApp send answered with a message id renders as delivered', async () => {
+	const path = write([
+		toolUse('t1', 'Bash', {command: SEND_COMMAND}),
+		toolResult('t1', '{"error":null,"message_id":"3EB0F4132688","recipient":"x@lid"}'),
+	]);
+	const entries = await readTranscript(path);
+	expect(entries).toEqual([
+		expect.objectContaining({kind: 'reply', text: 'hello adam', failed: false}),
+	]);
+});
+
+test('a send whose output shows no delivery marker renders as undelivered', async () => {
+	const path = write([
+		toolUse('t1', 'Bash', {command: SEND_COMMAND}),
+		toolResult('t1', '{"error":"bridge not connected"}'),
+	]);
+	const entries = await readTranscript(path);
+	expect(entries).toEqual([
+		expect.objectContaining({kind: 'reply', text: 'hello adam', failed: true}),
+	]);
+});
+
 test('Edit calls carry a structured diff detail', async () => {
 	const path = write([
 		toolUse('t1', 'Edit', {

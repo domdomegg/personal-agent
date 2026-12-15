@@ -505,7 +505,7 @@ function upgradeWebReply(call: Entry & {kind: 'tool'}, replyText: TranscriptOpti
 	}
 
 	const text = replyText?.(id) ?? extractSend({command: call.input}) ?? '(web reply — text not recorded)';
-	const failed = call.failed === true || (hasOutput(call.result) && !call.result?.includes('"success":true'));
+	const failed = call.failed === true || (hasOutput(call.result) && !showsDelivery(call.result ?? ''));
 	const upgraded = call as Partial<Entry & {kind: 'tool'}>;
 	delete upgraded.name;
 	delete upgraded.input;
@@ -514,13 +514,24 @@ function upgradeWebReply(call: Entry & {kind: 'tool'}, replyText: TranscriptOpti
 	Object.assign(upgraded, {kind: 'reply', text, failed});
 }
 
+/**
+ * Whether a send's output says it went through. The web channel answers
+ * {"success":true,"message_id":"web-reply-..."}; the WhatsApp bridge (all-Go
+ * since 2026-10-30) answers {"error":null,"message_id":"3EB..."} with no
+ * success flag, which made every WhatsApp reply render as "not delivered".
+ * A message id is only issued for a delivered message, so it counts too.
+ */
+export function showsDelivery(output: string): boolean {
+	return /"success":\s*true/.test(output) || /"message_id":\s*"[^"]/.test(output);
+}
+
 function applyResult(call: Entry & {kind: 'tool' | 'reply'}, result: Block, replyText?: TranscriptOptions['replyText']): void {
 	call.result = flatten(result.content).slice(0, 4000);
-	// For a reply row, "failed" means undelivered: the send tool reports
-	// {"success":true,...} on stdout only when it went through. Empty output
-	// (the agent muted the command) says nothing either way, so it is not an error.
+	// For a reply row, "failed" means undelivered: a send's output carries a
+	// success flag or message id only when it went through. Empty output (the
+	// agent muted the command) says nothing either way, so it is not an error.
 	call.failed = call.kind === 'reply'
-		? result.is_error === true || (hasOutput(call.result) && !call.result.includes('"success":true'))
+		? result.is_error === true || (hasOutput(call.result) && !showsDelivery(call.result))
 		: result.is_error === true;
 
 	if (call.kind === 'tool') {

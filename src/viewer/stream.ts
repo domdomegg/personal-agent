@@ -106,7 +106,11 @@ export function streamPage(options: {chat?: boolean} = {}): string {
     padding: 2px 10px; border-radius: 999px; background: var(--them); opacity: .8;
     display: inline-block; max-width: 100%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
   }
-  .row.from-system .sysfull { display: none; max-width: 90%; margin-top: 6px; font-size: 12px; color: var(--dim); }
+  /* Neutral card, not the blue "from Adam" bubble: dim text on --me was unreadable (2026-12-15). */
+  .row.from-system .sysfull {
+    display: none; max-width: 90%; margin-top: 6px; font-size: 12px;
+    background: var(--them); color: var(--text); border: 1px solid var(--line); border-radius: 12px;
+  }
   .row.from-system.open .sysfull { display: block; }
 
   /* The agent's work between two messages folds into one "worked · n steps" line. */
