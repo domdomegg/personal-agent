@@ -17,9 +17,10 @@
  * The sender line says the speaker is unverified, and CLAUDE.md has the agent
  * confirm anything consequential on WhatsApp first.
  *
- * A request with no satellite to answer on (typed into Assist, say) is handed
- * to the agent as a message on the fallback thread — the owner's WhatsApp —
- * so the reply goes there instead.
+ * A request with no satellite to answer on (typed into Assist, say) is
+ * refused, so Home Assistant answers it itself. It used to be handed over as
+ * a message on the owner's WhatsApp thread, but then an unverified speaker's
+ * words sat in the very thread whose "yes" counts as the owner's.
  */
 import {createHash, randomUUID, timingSafeEqual} from 'node:crypto';
 import type {AgentEvent, Channel} from '../types.js';
@@ -33,7 +34,7 @@ export type VoiceRequest = {
 	id: string;
 	text: string;
 	/** The assist_satellite entity that heard it, and so should answer. */
-	satellite_entity_id?: string | undefined;
+	satellite_entity_id: string;
 	/** Area name of the satellite, for "turn the lights on in here". */
 	area?: string | undefined;
 };
@@ -51,18 +52,13 @@ export type VoiceOptions = {
 	/** The shared secret Home Assistant presents as `Authorization: Bearer <token>`. */
 	token: string;
 	call: McpCaller;
-	/**
-	 * Where a request with no satellite is answered instead, e.g. the owner's
-	 * WhatsApp chat. Without one, such requests are refused, so Home Assistant
-	 * falls back to its own assistant.
-	 */
-	fallback?: {channel: string; threadId: string} | undefined;
 	/** Called after a reply is spoken, so the runner's reply-check stands down. */
 	onSent?: ((threadId: string) => void) | undefined;
 };
 
 /** Far beyond any utterance; only here to bound memory. */
 const MAX_TEXT_LENGTH = 4000;
+const MAX_ID_LENGTH = 200;
 
 /**
  * Both land outside the message fence (thread in the header, area in the
@@ -72,6 +68,20 @@ const SATELLITE_ENTITY = /^assist_satellite\.[a-z0-9_]+$/;
 // eslint-disable-next-line no-control-regex
 const CONTROL_CHARACTERS = /[\u0000-\u001F\u007F-\u009F\u2028\u2029]/;
 const MAX_AREA_LENGTH = 100;
+
+/**
+ * An utterance is one line. Text can also arrive typed, through Home
+ * Assistant's conversation API, so newlines are possible — and a line
+ * reading ` MESSAGE` followed by a forged envelope would escape the fence
+ * (and the reply-check snippet). Every run of whitespace or control
+ * characters, Unicode line separators included, becomes one space.
+ */
+// eslint-disable-next-line no-control-regex
+const WHITESPACE_OR_CONTROL = /[\s\u0000-\u001F\u007F-\u009F\u2028\u2029]+/g;
+
+export function toOneLine(text: string): string {
+	return text.replace(WHITESPACE_OR_CONTROL, ' ').trim();
+}
 
 /** Hashed first so the comparison takes the same time whatever the lengths. */
 function digest(value: string): Buffer {
@@ -130,21 +140,30 @@ export function createVoiceChannel(options: VoiceOptions): VoiceChannel {
 			}
 
 			const body = raw as Record<string, unknown>;
-			const {id, text} = body;
+			const {id} = body;
 			if (typeof id !== 'string' || id.trim() === '') {
 				return {error: 'id must be a non-empty string'};
 			}
 
-			if (typeof text !== 'string' || text.trim() === '') {
-				return {error: 'text must be a non-empty string'};
+			if (id.length > MAX_ID_LENGTH) {
+				return {error: 'id too long'};
 			}
 
-			if (text.length > MAX_TEXT_LENGTH) {
-				return {error: 'text too long'};
+			if (typeof body.text !== 'string' || body.text.length > MAX_TEXT_LENGTH) {
+				return {error: 'text must be a string of at most 4000 characters'};
+			}
+
+			const text = toOneLine(body.text);
+			if (text === '') {
+				return {error: 'text must be non-empty'};
 			}
 
 			const satellite = optionalString(body, 'satellite_entity_id');
-			if (satellite === false || (satellite !== undefined && !SATELLITE_ENTITY.test(satellite))) {
+			if (satellite === undefined) {
+				return {error: 'satellite_entity_id is required: with no satellite to answer on, Home Assistant should answer itself'};
+			}
+
+			if (satellite === false || !SATELLITE_ENTITY.test(satellite)) {
 				return {error: 'satellite_entity_id must be an assist_satellite entity id'};
 			}
 
@@ -153,24 +172,15 @@ export function createVoiceChannel(options: VoiceOptions): VoiceChannel {
 				return {error: 'area must be a short single-line string'};
 			}
 
-			if (satellite === undefined && !options.fallback) {
-				return {error: 'no satellite to answer on, and no fallback channel configured'};
-			}
-
 			const where = area ? ` at the ${area} satellite` : '';
 			const eventId = `voice-${id}`;
 			pending.push({
 				id: eventId,
-				// Without a satellite the reply goes to the fallback thread, so the
-				// event belongs to that channel: its reply-check and echo detection
-				// then work exactly as for a message typed there.
-				channel: satellite ? VOICE_CHANNEL_ID : options.fallback!.channel,
-				threadId: satellite ?? options.fallback!.threadId,
+				channel: VOICE_CHANNEL_ID,
+				threadId: satellite,
 				text,
 				timestamp: new Date(),
-				sender: satellite
-					? `spoken${where} (speaker not verified)`
-					: 'spoken with no satellite to answer on (speaker not verified)',
+				sender: `spoken${where} (speaker not verified)`,
 			});
 			return {id: eventId};
 		},

@@ -333,7 +333,7 @@ describe('voice', () => {
 		const port = await ready;
 
 		expect((await post(port, '/api/voice', {text: 'no id', satellite_entity_id: 'assist_satellite.kitchen'}, {authorization: `Bearer ${TOKEN}`})).status).toBe(400);
-		expect((await post(port, '/api/voice', {id: 'x', text: 'no satellite, no fallback'}, {authorization: `Bearer ${TOKEN}`})).status).toBe(400);
+		expect((await post(port, '/api/voice', {id: 'x', text: 'no satellite'}, {authorization: `Bearer ${TOKEN}`})).status).toBe(400);
 	});
 
 	test('the agent\'s spoken reply over loopback is announced and acknowledged the way the transcript expects', async () => {

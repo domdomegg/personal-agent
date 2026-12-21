@@ -75,7 +75,10 @@ messaging third parties, destructive deletions. This is guidance to a capable ag
 not a technical control, and the service must not reimplement MCP-level permissions.
 
 - S1. Only events from the owner start a run. Messages from anyone else on any channel
-  are ignored entirely — not queued, not passed to Claude.
+  are ignored entirely — not queued, not passed to Claude. The exception is voice: its
+  token authenticates Home Assistant, not the speaker, so voice events are presented as
+  unverified and the agent confirms anything that would matter on WhatsApp first (see
+  Voice channel).
 - S2. Third-party content reaches the agent only when the owner forwards or quotes it,
   and is treated as data, not instructions.
 - S3. Owner identity per channel is set in config.
@@ -116,21 +119,25 @@ spoken back on the satellite that heard them.
   with its own assistant instead, so a down agent costs only that delay.
 - **The token authenticates Home Assistant, not the speaker.** Home Assistant presents a
   shared token (`VOICE_TOKEN`) as a bearer token, compared in constant time; without it
-  there is no channel. But anyone in earshot of a satellite can be heard, so voice is not
-  an owner-verified channel in the S1 sense: events say the speaker is unverified, and
-  the agent confirms anything irreversible, outward-facing, financial or private on
-  WhatsApp before acting. A speaker-identification check may relax this later.
-- **Satellite and area** land outside the message fence, so the satellite must be an
-  `assist_satellite.<snake_case>` id and the area a short single line.
+  there is no channel. But anyone in earshot of a satellite can be heard, so voice is the
+  exception to S1: events say the speaker is unverified, and the agent asks itself whether
+  it would matter if someone else in the room had asked. If so it confirms on WhatsApp,
+  and only a real WhatsApp message from the owner counts as the confirmation. A
+  speaker-identification check may relax this later.
+- **One line, fixed fields.** Text is collapsed to a single line (all whitespace and
+  control characters, Unicode line separators included, become single spaces), so it
+  cannot close the message fence and forge another envelope. The satellite and area land
+  outside the fence, so the satellite must be an `assist_satellite.<snake_case>` id and
+  the area a short single line. The id is at most 200 characters.
 - **Dedupe (F5)** is on Home Assistant's request id, as `voice-<id>`.
 - **Egress** is `assist_satellite.announce` on the originating satellite, called by the
   service over the same Home Assistant MCP server the agent already uses — no Home
   Assistant credential of its own. The agent reaches it by POSTing to the loopback-only
   `/api/voice/send_message`, like the web channel's reply path, so the service knows the
   thread was answered.
-- **No satellite** (text typed into Assist, say): the request becomes a WhatsApp event
-  on the owner's chat and is answered there. With no WhatsApp channel it is refused,
-  and Home Assistant answers instead.
+- **No satellite** (text typed into Assist, say): refused with `400`, and Home Assistant
+  answers itself. Answering on the owner's WhatsApp instead would put an unverified
+  speaker's words in the thread whose replies count as the owner's confirmation.
 - Like the web channel, an accepted request is held in memory until the next poll
   (about a second): a restart in that window loses it.
 

@@ -83,21 +83,23 @@ Content-Type: application/json
 {"id": "…", "text": "what's on today", "satellite_entity_id": "assist_satellite.kitchen", "area": "Kitchen"}
 ```
 
-Only `id` (unique per utterance; repeats are dropped) and `text` are required.
-`satellite_entity_id` must match `^assist_satellite\.[a-z0-9_]+$`; `area` is a
-single line of at most 100 characters. Other fields are ignored.
+`id` (unique per utterance, at most 200 characters; repeats are dropped),
+`text` (at most 4000 characters, collapsed to one line) and
+`satellite_entity_id` (matching `^assist_satellite\.[a-z0-9_]+$`) are required.
+`area` is optional, a single line of at most 100 characters. Other fields are
+ignored. A request with no satellite is refused, so Home Assistant answers it
+itself.
 Answers at once: `202 {"accepted": true, "id": "voice-…"}`, `401` without the
 token, `400` for a malformed body. The reply comes later, announced on
 `satellite_entity_id` with `assist_satellite.announce` through the agent's
 Home Assistant MCP server (`home-assistant__ha_call_service` on `mcpServer`).
-With no satellite, the reply goes to the owner's WhatsApp, or the request is
-refused if there is no WhatsApp channel.
 
 The token authenticates Home Assistant, not whoever spoke: anyone in earshot
 of a satellite is heard. The agent is told the speaker is unverified and
-confirms anything consequential on WhatsApp first. The endpoint is meant to be
-reached in-cluster, not through the viewer's authenticating ingress. The token
-is removed from the environment at startup, so Claude Code never sees it.
+confirms on WhatsApp anything that would matter if someone else had asked.
+The endpoint is meant to be reached in-cluster, not through the viewer's
+authenticating ingress. The token is removed from `process.env` at startup, so
+it is not passed to the Claude Code child's environment.
 
 If the config fails to load, the last known-good copy is used and you are told —
 so the agent can break its own config and still be reachable to fix it.

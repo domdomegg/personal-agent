@@ -330,6 +330,12 @@ export function startViewer(options: ViewerOptions): Viewer {
 				}
 
 				send(202, 'application/json', JSON.stringify({accepted: true, id: received.id}));
+			}).catch(() => {
+				// The body stream failed (client hung up mid-request). Unhandled,
+				// this rejection would take the whole process down.
+				if (!response.headersSent) {
+					send(400, 'application/json', JSON.stringify({error: 'could not read body'}));
+				}
 			});
 			return;
 		}
@@ -359,6 +365,10 @@ export function startViewer(options: ViewerOptions): Viewer {
 					send(200, 'application/json', JSON.stringify({success: true, message_id: id}));
 				} catch (error) {
 					send(502, 'application/json', JSON.stringify({success: false, error: error instanceof Error ? error.message : String(error)}));
+				}
+			}).catch(() => {
+				if (!response.headersSent) {
+					send(400, 'application/json', JSON.stringify({success: false, error: 'could not read body'}));
 				}
 			});
 			return;

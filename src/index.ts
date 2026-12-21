@@ -113,14 +113,12 @@ export function createAgent(options: AgentOptions): Agent {
 	// Home Assistant voice requests, on the viewer's port like the web box. A
 	// bad token disables the channel rather than the agent: the token comes
 	// from the deployment, and a crash-loop would leave nothing to report it.
-	const ownerJid = config.channels.whatsapp?.ownerJids[0];
 	let voice: VoiceChannel | undefined;
 	if (!options.channels && options.voiceToken && config.viewer.enabled) {
 		try {
 			voice = createVoiceChannel({
 				token: options.voiceToken,
 				call,
-				fallback: ownerJid ? {channel: WHATSAPP_CHANNEL_ID, threadId: ownerJid} : undefined,
 				onSent(threadId) {
 					holder.runner?.noteReplySent(VOICE_CHANNEL_ID, threadId);
 				},
