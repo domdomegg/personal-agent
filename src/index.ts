@@ -19,6 +19,8 @@ import {createEmailChannel} from './channels/email.js';
 import {
 	createWebChannel, WEB_CHANNEL_ID, WEB_THREAD_ID, type WebChannel,
 } from './channels/web.js';
+import {createVoiceChannel, VOICE_CHANNEL_ID, type VoiceChannel} from './channels/voice.js';
+import {createTokenReviewer, inClusterTransport} from './channels/tokenReview.js';
 
 export type * from './types.js';
 export {Runner} from './runner.js';
@@ -40,6 +42,13 @@ export type AgentOptions = {
 	claudePath?: string | undefined;
 	lingerMs?: number | undefined;
 	sessionExists?: boolean | undefined;
+	/**
+	 * The one Kubernetes identity allowed to send voice requests, e.g.
+	 * `system:serviceaccount:default:ha` (`VOICE_ALLOWED_SA`).
+	 * Unset, there is no voice channel. Needs the viewer, whose port it
+	 * listens on, and the in-cluster service-account files.
+	 */
+	voiceAllowedServiceAccount?: string | undefined;
 	log?: ((message: string, detail?: unknown) => void) | undefined;
 };
 
@@ -89,19 +98,43 @@ export function createAgent(options: AgentOptions): Agent {
 		holder.runner?.noteReplySent(channelId, threadId);
 	});
 
-	// The viewer's message box. Only when the viewer runs, since it is the only
-	// way in; tests that pass their own channels get none.
-	const web: WebChannel | undefined = !options.channels && config.viewer.enabled
-		? createWebChannel({
-			onSent() {
-				holder.runner?.noteReplySent(WEB_CHANNEL_ID, WEB_THREAD_ID);
-			},
-			// Reply texts live next to the dispatcher's state so they survive restarts.
-			storePath: join(dirname(options.statePath), 'web-replies.jsonl'),
-		})
-		: undefined;
-	if (web) {
-		channels.push(web);
+	// Channels that arrive through the viewer's port: its message box, and Home
+	// Assistant voice requests. Tests that pass their own channels get neither.
+	let web: WebChannel | undefined;
+	let voice: VoiceChannel | undefined;
+	if (!options.channels) {
+		if (config.viewer.enabled) {
+			web = createWebChannel({
+				onSent() {
+					holder.runner?.noteReplySent(WEB_CHANNEL_ID, WEB_THREAD_ID);
+				},
+				// Reply texts live next to the dispatcher's state so they survive restarts.
+				storePath: join(dirname(options.statePath), 'web-replies.jsonl'),
+			});
+			channels.push(web);
+		}
+
+		// Off unless an allowed caller is configured. Each misconfiguration is
+		// logged and leaves the channel off rather than the agent down.
+		const allowedUser = options.voiceAllowedServiceAccount;
+		const transport = allowedUser ? (inClusterTransport()) : undefined;
+		if (!allowedUser) {
+			// Not configured: nothing to say.
+		} else if (!config.viewer.enabled) {
+			log('voice channel disabled: viewer off');
+		} else if (!transport) {
+			log('voice channel disabled: not in cluster (no service-account token or KUBERNETES_SERVICE_HOST)');
+		} else {
+			voice = createVoiceChannel({
+				authorize: createTokenReviewer({allowedUser, transport, log}),
+				call,
+				onSent(threadId) {
+					holder.runner?.noteReplySent(VOICE_CHANNEL_ID, threadId);
+				},
+			});
+			channels.push(voice);
+			log('voice channel enabled', {allowedUser});
+		}
 	}
 
 	const runner = new Runner({
@@ -166,6 +199,7 @@ export function createAgent(options: AgentOptions): Agent {
 						locateTranscript: () => locateTranscript(config.sessionId),
 						port: config.viewer.port,
 						web,
+						voice,
 						isRunning: () => holder.runner?.isRunning ?? false,
 					});
 					log('viewer started', {port: config.viewer.port});

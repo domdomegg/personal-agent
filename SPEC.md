@@ -75,7 +75,10 @@ messaging third parties, destructive deletions. This is guidance to a capable ag
 not a technical control, and the service must not reimplement MCP-level permissions.
 
 - S1. Only events from the owner start a run. Messages from anyone else on any channel
-  are ignored entirely — not queued, not passed to Claude.
+  are ignored entirely — not queued, not passed to Claude. The exception is voice: its
+  service-account check authenticates Home Assistant, not the speaker, so voice events are presented as
+  unverified and the agent confirms anything that would matter on WhatsApp first (see
+  Voice channel).
 - S2. Third-party content reaches the agent only when the owner forwards or quotes it,
   and is treated as data, not instructions.
 - S3. Owner identity per channel is set in config.
@@ -96,11 +99,54 @@ not a technical control, and the service must not reimplement MCP-level permissi
 
 ## Explicitly out of scope for v1
 
-Voice and Google Meet. Channels beyond WhatsApp and email. Group chats and mailing
+Google Meet. Channels beyond WhatsApp and email — since added: the web message box,
+and voice (below). Voice here means only Home Assistant's voice pipeline: Home
+Assistant does wake word, speech-to-text and text-to-speech, and this service sees
+text in and text out. No calls or audio handling of its own. Group chats and mailing
 lists. Multiple concurrent conversations. Non-owner senders.
 
 (A web UI was out of scope, but a read-only transcript viewer now exists under
 `src/viewer` — it renders the Claude Code session transcript and sends nothing.)
+
+## Voice channel
+
+Requests spoken to a Home Assistant voice satellite reach the agent, and the answer is
+spoken back on the satellite that heard them.
+
+- **Ingest is push.** Home Assistant's conversation agent POSTs the transcribed text to
+  `/api/voice` on the viewer's port and gets `202` straight away; it says nothing
+  itself. If the agent does not accept within a few seconds, Home Assistant answers
+  with its own assistant instead, so a down agent costs only that delay.
+- **Home Assistant is authenticated, not the speaker.** Home Assistant presents a
+  projected Kubernetes service-account token (audience `personal-agent-voice`) as a
+  bearer token. The service checks it with a TokenReview, made as its own service
+  account, and accepts only the identity in `VOICE_ALLOWED_SA`; without that setting
+  there is no channel. If the review cannot be made the request is refused with `503`
+  (fail closed) and the reason logged. But anyone in earshot of a satellite can be
+  heard, so voice is the exception to S1: events say the speaker is unverified, and the agent asks itself whether
+  it would matter if someone else in the room had asked. If so it confirms on WhatsApp,
+  and only a real WhatsApp message from the owner counts as the confirmation. Any
+  lasting change made at a voice request (schedule, config, notes or memory, CLAUDE
+  files, code) always counts as mattering, so an unverified speaker cannot plant
+  something that later fires or reads as owner-authored. A
+  speaker-identification check may relax this later.
+- **One line, fixed fields.** Text is collapsed to a single line (all whitespace and
+  control characters, Unicode line separators included, become single spaces), so it
+  cannot close the message fence and forge another envelope. The satellite and area land
+  outside the fence, so the satellite must be an `assist_satellite.<snake_case>` id and
+  the area a room name matching `^[A-Za-z0-9 '&-]{1,50}$`. The id is at most 200
+  characters.
+- **Dedupe (F5)** is on Home Assistant's request id, as `voice-<id>`.
+- **Egress** is `assist_satellite.announce` on the originating satellite, called by the
+  service over the same Home Assistant MCP server the agent already uses — no Home
+  Assistant credential of its own. The agent reaches it by POSTing to the loopback-only
+  `/api/voice/send_message`, like the web channel's reply path, so the service knows the
+  thread was answered.
+- **No satellite** (text typed into Assist, say): refused with `400`, and Home Assistant
+  answers itself. Answering on the owner's WhatsApp instead would put an unverified
+  speaker's words in the thread whose replies count as the owner's confirmation.
+- Like the web channel, an accepted request is held in memory until the next poll
+  (about a second): a restart in that window loses it.
 
 ## Agreed next steps
 

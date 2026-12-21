@@ -43,7 +43,8 @@ export type AgentEvent = {
 	/**
 	 * Human-readable sender, for the agent's benefit only. Never used for
 	 * access control: the channel decides whether an event is from the owner
-	 * before it is ever constructed (S1).
+	 * before it is ever constructed (S1). For voice it says instead that the
+	 * speaker is unverified, since only Home Assistant is authenticated.
 	 */
 	sender?: string | undefined;
 
@@ -73,13 +74,15 @@ export type OutboundMessage = {
 /**
  * A way in and out. Implementations poll their underlying MCP server and are
  * responsible for filtering to the owner (S1) — events reaching the dispatcher
- * are already trusted to be owner-originated.
+ * are already trusted to be owner-originated, except voice events, whose
+ * speaker is unverified and labelled so in {@link AgentEvent.sender}.
  */
 export type Channel = {
 	id: ChannelId;
 
 	/**
-	 * Return owner-originated messages not previously returned. Implementations
+	 * Return owner-originated (for voice: Home Assistant-authenticated, speaker
+	 * unverified) messages not previously returned. Implementations
 	 * persist their own cursor so nothing is lost or replayed across restarts
 	 * (F6); the dispatcher additionally deduplicates on {@link AgentEvent.id}.
 	 */

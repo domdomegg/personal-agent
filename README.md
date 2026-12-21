@@ -1,7 +1,7 @@
 # personal-agent
 
-Reach Claude Code from WhatsApp, email, or a schedule — as one continuous
-conversation.
+Reach Claude Code from WhatsApp, email, Home Assistant voice, or a schedule —
+as one continuous conversation.
 
 MCP is pull-only: nothing wakes Claude when a message arrives. This is the
 missing push path, and nothing more. Claude Code is the agent; the MCP servers
@@ -15,7 +15,8 @@ answer.
 
 ```
 WhatsApp ─┐
-email    ─┼─▶ poll ─▶ dispatcher ─▶ claude -p (one session) ─▶ reply
+email    ─┤
+voice    ─┼─▶ poll ─▶ dispatcher ─▶ claude -p (one session) ─▶ reply
 schedule ─┘            (dedupe)         │
                                         └─▶ MCP servers
 ```
@@ -67,6 +68,56 @@ Config lives in `agent.config.json` (`AGENT_CONFIG` to override), state in
 | `polling` | Idle/active intervals, and how long "active" lasts. |
 | `viewer` | Web view of the transcript on `localhost:4317`, with a message box: what you type there reaches the agent as a `web` channel event, and it replies by POSTing to the viewer's loopback-only `/api/send_message`. The viewer does no auth of its own — whoever can reach it is treated as the owner, so put it behind your own. |
 
+### Voice (Home Assistant)
+
+Set `VOICE_ALLOWED_SA` to the Kubernetes identity allowed to call, e.g.
+`system:serviceaccount:default:ha`, and the viewer's port also takes voice
+requests from Home Assistant. It is not a secret: callers authenticate with
+their own service-account token, which this checks with a Kubernetes
+TokenReview, so there is no shared secret to store or lose across a restart. Home Assistant does wake word,
+speech-to-text and text-to-speech; this sees only text.
+
+```
+POST /api/voice
+Authorization: Bearer <projected service-account token, audience personal-agent-voice>
+Content-Type: application/json
+
+{"id": "…", "text": "what's on today", "satellite_entity_id": "assist_satellite.kitchen", "area": "Kitchen"}
+```
+
+`id` (unique per utterance, at most 200 characters; repeats are dropped),
+`text` (at most 4000 characters, collapsed to one line) and
+`satellite_entity_id` (matching `^assist_satellite\.[a-z0-9_]+$`) are required.
+`area` is optional, a room name matching `^[A-Za-z0-9 '&-]{1,50}$`. Other fields are
+ignored. A request with no satellite is refused, so Home Assistant answers it
+itself.
+Answers at once: `202 {"accepted": true, "id": "voice-…"}`; `401` when the
+token is missing, invalid, not for the `personal-agent-voice` audience, or from
+another identity; `503` when the TokenReview could not be made (fails closed);
+`400` for a malformed body; `404` when the channel is off. A failed review is
+logged with its HTTP status or error. The reply comes later, announced on
+`satellite_entity_id` with `assist_satellite.announce` through the agent's
+Home Assistant MCP server (`home-assistant__ha_call_service` on `mcpServer`).
+
+The token authenticates Home Assistant, not whoever spoke: anyone in earshot
+of a satellite is heard. The agent is told the speaker is unverified and
+confirms on WhatsApp anything that would matter if someone else had asked.
+The endpoint is meant to be reached in-cluster, not through the viewer's
+authenticating ingress.
+
+What the cluster needs:
+
+- **This pod** calls `POST /apis/authentication.k8s.io/v1/tokenreviews` as its
+  own service account, so that account needs a ClusterRoleBinding to
+  `system:auth-delegator`, and the pod needs its service-account token
+  mounted (`automountServiceAccountToken` on). It reads
+  `/var/run/secrets/kubernetes.io/serviceaccount/{token,ca.crt}` and
+  `KUBERNETES_SERVICE_HOST`/`PORT`; without them the channel stays off and
+  says so in the log.
+- **The caller** needs a projected `serviceAccountToken` volume with
+  `audience: personal-agent-voice`, and must re-read the file for each
+  request, since the kubelet rotates it.
+
 If the config fails to load, the last known-good copy is used and you are told —
 so the agent can break its own config and still be reachable to fix it.
 
@@ -103,7 +154,9 @@ npm run test:e2e  # acceptance; runs real Claude Code, slow, costs tokens
 
 The acceptance suite covers the requirements end to end — cross-channel memory,
 rapid messages, restart safety, self-modification, config recovery, and prompt
-injection — with fake channels, so nothing touches WhatsApp or email. It is
+injection — with fake channels, so nothing touches WhatsApp or email. The voice
+channel's ingest and egress are covered by unit tests with a fake Home
+Assistant (`src/channels/voice.test.ts`, `src/viewer/server.test.ts`). It is
 excluded from `npm test` and from CI.
 
 ## Desktop

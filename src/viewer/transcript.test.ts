@@ -80,6 +80,29 @@ test('a web message, which has no sender line, shows just its body', async () =>
 	]);
 });
 
+test('a voice message, whose sender line has spaces, shows just its body', async () => {
+	const path = write([{
+		type: 'user',
+		timestamp: '2026-12-21T16:00:00Z',
+		message: {role: 'user', content: '[message via voice — reply to thread assist_satellite.kitchen]\nfrom: spoken at the Kitchen satellite (speaker not verified)\n<<<MESSAGE\nwhat\'s on today\n MESSAGE'},
+	}]);
+	expect(await readTranscript(path)).toEqual([
+		expect.objectContaining({
+			kind: 'incoming', text: 'what\'s on today', via: 'voice', thread: 'assist_satellite.kitchen',
+		}),
+	]);
+});
+
+test('a spoken reply, sent with curl, renders as a delivered reply', async () => {
+	const path = write([
+		toolUse('t1', 'Bash', {command: 'curl -sS localhost:4317/api/voice/send_message --json \'{"thread": "assist_satellite.kitchen", "message": "Bin day tomorrow."}\''}),
+		toolResult('t1', '{"success":true,"message_id":"voice-reply-1-abc"}'),
+	]);
+	expect(await readTranscript(path)).toEqual([
+		expect.objectContaining({kind: 'reply', text: 'Bin day tomorrow.', failed: false}),
+	]);
+});
+
 test('a successful send renders as a delivered reply', async () => {
 	const path = write([
 		toolUse('t1', 'Bash', {command: SEND_COMMAND}),

@@ -25,7 +25,13 @@ if (warning) {
 }
 
 const agent = createAgent({
-	config, statePath, configPath, log,
+	config,
+	statePath,
+	configPath,
+	// Not a secret: who may call, not a credential. From the environment so
+	// it is set by the deployment, and survives self-restarts.
+	voiceAllowedServiceAccount: process.env.VOICE_ALLOWED_SA?.trim() || undefined,
+	log,
 });
 agent.start();
 

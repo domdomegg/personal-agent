@@ -73,6 +73,17 @@ export function formatEvent(event: AgentEvent): string {
 }
 
 /**
+ * One line of the reply-check notice. Voice text is unverified, so it is
+ * quoted with JSON.stringify — it cannot close the quote and carry on as
+ * notice-level prose — and labelled as such.
+ */
+export function formatReplyCheckEntry(entry: {channel: string; threadId: string; at: string; snippet: string}): string {
+	return entry.channel === 'voice'
+		? `- voice thread ${entry.threadId} at ${entry.at} (unverified voice): ${JSON.stringify(entry.snippet)}`
+		: `- ${entry.channel} thread ${entry.threadId} at ${entry.at}: "${entry.snippet}"`;
+}
+
+/**
  * How long a wound-down child may keep running — finishing a turn, waiting on
  * a background task — before it is presumed hung and killed. Generous because
  * legitimate background tasks (builds, CI watches) run long; bounded because
@@ -461,7 +472,7 @@ export class Runner {
 					this.write([
 						'[system notice]',
 						'Reply check — no reply has been seen for these messages this run:',
-						...unanswered.map((entry) => `- ${entry.channel} thread ${entry.threadId} at ${entry.at}: "${entry.snippet}"`),
+						...unanswered.map((entry) => formatReplyCheckEntry(entry)),
 						'Reply to each now by calling the channel\'s send tool. If one is already handled or genuinely needs no reply, say so explicitly and finish.',
 					].join('\n'));
 					// Not settling: the notice produces its own turn end, which

@@ -23,6 +23,7 @@ import {
 import {streamPage} from './stream.js';
 import {connectPage} from './connect.js';
 import type {WebChannel} from '../channels/web.js';
+import type {VoiceChannel} from '../channels/voice.js';
 
 export type ViewerOptions = {
 	transcriptPath: string;
@@ -41,6 +42,8 @@ export type ViewerOptions = {
 	desktopPort?: number | undefined;
 	/** The message box. Omitted, the page is read-only. */
 	web?: Pick<WebChannel, 'receive' | 'noteSent' | 'replyText' | 'recent'> | undefined;
+	/** Home Assistant voice requests in, spoken replies out. Omitted, /api/voice does not exist. */
+	voice?: Pick<VoiceChannel, 'authorize' | 'receive' | 'say'> | undefined;
 	/**
 	 * Where the transcript really is, asked whenever transcriptPath does not
 	 * exist. Claude Code decides the directory from the session's cwd and has
@@ -67,14 +70,13 @@ function isLoopback(request: IncomingMessage): boolean {
 }
 
 /**
- * Reads a small JSON body and returns one string field from it, or an error
- * message for the client.
+ * Reads a small JSON body, or returns an error message for the client.
  *
  * Insisting on a JSON content type doubles as CSRF protection: a cross-site
  * form can only send form encodings or text/plain, and a cross-origin fetch
  * with application/json needs a CORS preflight this server never approves.
  */
-async function readField(request: IncomingMessage, field: string): Promise<{value: string} | {error: string}> {
+async function readJson(request: IncomingMessage): Promise<{value: unknown} | {error: string}> {
 	if (!request.headers['content-type']?.startsWith('application/json')) {
 		return {error: 'content-type must be application/json'};
 	}
@@ -91,15 +93,27 @@ async function readField(request: IncomingMessage, field: string): Promise<{valu
 	}
 
 	try {
-		const value = (JSON.parse(Buffer.concat(chunks).toString('utf8')) as Record<string, unknown>)[field];
-		if (typeof value !== 'string' || value.trim() === '') {
-			return {error: `${field} must be a non-empty string`};
-		}
-
-		return {value};
+		return {value: JSON.parse(Buffer.concat(chunks).toString('utf8')) as unknown};
 	} catch {
 		return {error: 'body is not valid JSON'};
 	}
+}
+
+/** Reads a small JSON body and returns one non-empty string field from it. */
+async function readField(request: IncomingMessage, field: string): Promise<{value: string} | {error: string}> {
+	const result = await readJson(request);
+	if ('error' in result) {
+		return result;
+	}
+
+	const value = typeof result.value === 'object' && result.value !== null
+		? (result.value as Record<string, unknown>)[field]
+		: undefined;
+	if (typeof value !== 'string' || value.trim() === '') {
+		return {error: `${field} must be a non-empty string`};
+	}
+
+	return {value};
 }
 
 /**
@@ -288,6 +302,82 @@ export function startViewer(options: ViewerOptions): Viewer {
 
 				const id = web.noteSent(result.value);
 				send(200, 'application/json', JSON.stringify({success: true, message_id: id}));
+			});
+			return;
+		}
+
+		// Home Assistant handing over something said to a satellite. Reachable
+		// in-cluster without the ingress auth, so the caller's service-account
+		// token is checked here (see channels/tokenReview.ts). Answers at once:
+		// Home Assistant waits on this before asking its own assistant instead.
+		if (url.pathname === '/api/voice' && options.voice) {
+			const {voice} = options;
+			if (request.method !== 'POST') {
+				send(405, 'text/plain', 'POST only');
+				return;
+			}
+
+			void voice.authorize(request.headers.authorization).then(async (verdict) => {
+				// Fail closed, and say which way: 503 means "could not check",
+				// so Home Assistant answers itself either way.
+				if (verdict === 'unavailable') {
+					send(503, 'application/json', JSON.stringify({error: 'could not verify the caller'}));
+					return;
+				}
+
+				if (verdict !== 'ok') {
+					send(401, 'application/json', JSON.stringify({error: 'bad or missing bearer token'}));
+					return;
+				}
+
+				const result = await readJson(request);
+				const received = 'error' in result ? result : voice.receive(result.value);
+				if ('error' in received) {
+					send(400, 'application/json', JSON.stringify(received));
+					return;
+				}
+
+				send(202, 'application/json', JSON.stringify({accepted: true, id: received.id}));
+			}).catch(() => {
+				// The body stream failed (client hung up mid-request). Unhandled,
+				// this rejection would take the whole process down.
+				if (!response.headersSent) {
+					send(400, 'application/json', JSON.stringify({error: 'could not read body'}));
+				}
+			});
+			return;
+		}
+
+		// The agent answering out loud. Loopback only, like /api/send_message:
+		// from outside, this would let anyone make the house talk. The path
+		// keeps "send_message" so the transcript shows the curl as a reply.
+		if (url.pathname === '/api/voice/send_message' && options.voice) {
+			const {voice} = options;
+			if (request.method !== 'POST' || !isLoopback(request)) {
+				send(403, 'text/plain', 'loopback POST only: this is how the agent replies');
+				return;
+			}
+
+			void readJson(request).then(async (result) => {
+				const body = 'error' in result || typeof result.value !== 'object' || result.value === null
+					? {}
+					: result.value as Record<string, unknown>;
+				const {thread, message} = body;
+				if ('error' in result || typeof thread !== 'string' || typeof message !== 'string' || message.trim() === '') {
+					send(400, 'application/json', JSON.stringify({success: false, error: 'error' in result ? result.error : 'thread and message must be strings'}));
+					return;
+				}
+
+				try {
+					const id = await voice.say(thread, message);
+					send(200, 'application/json', JSON.stringify({success: true, message_id: id}));
+				} catch (error) {
+					send(502, 'application/json', JSON.stringify({success: false, error: error instanceof Error ? error.message : String(error)}));
+				}
+			}).catch(() => {
+				if (!response.headersSent) {
+					send(400, 'application/json', JSON.stringify({success: false, error: 'could not read body'}));
+				}
 			});
 			return;
 		}

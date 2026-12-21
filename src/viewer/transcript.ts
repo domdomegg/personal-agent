@@ -65,7 +65,7 @@ export type Entry =
 const REPLY_MARKER = /^>>> reply channel=\S+ thread=\S+[ \t]*\n?/m;
 
 /** Inbound messages arrive wrapped in a routing envelope; show just the body. */
-const ENVELOPE = /^\[message via ([^\]\s—]+)(?: — reply to thread (\S+))?\](?:\nfrom: \S+)?\n<<<MESSAGE\n([\s\S]*?)\n\s*MESSAGE\s*$/;
+const ENVELOPE = /^\[message via ([^\]\s—]+)(?: — reply to thread (\S+))?\](?:\nfrom: [^\n]+)?\n<<<MESSAGE\n([\s\S]*?)\n\s*MESSAGE\s*$/;
 
 /** Things the service itself injects into the conversation, not people. */
 const SYSTEM_PREFIX = /^\s*(\[system notice\]|\[scheduled task|\[SYSTEM NOTIFICATION|Reply check —|The user hasn't heard from you|<task-notification>|<local-command-caveat>|<local-command-stdout>|<command-name>|<system-reminder>)/;
