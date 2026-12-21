@@ -114,7 +114,9 @@ export function createAgent(options: AgentOptions): Agent {
 	// bad token disables the channel rather than the agent: the token comes
 	// from the deployment, and a crash-loop would leave nothing to report it.
 	let voice: VoiceChannel | undefined;
-	if (!options.channels && options.voiceToken && config.viewer.enabled) {
+	if (!options.channels && options.voiceToken && !config.viewer.enabled) {
+		log('voice channel disabled: viewer off');
+	} else if (!options.channels && options.voiceToken) {
 		try {
 			voice = createVoiceChannel({
 				token: options.voiceToken,

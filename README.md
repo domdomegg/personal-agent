@@ -86,7 +86,7 @@ Content-Type: application/json
 `id` (unique per utterance, at most 200 characters; repeats are dropped),
 `text` (at most 4000 characters, collapsed to one line) and
 `satellite_entity_id` (matching `^assist_satellite\.[a-z0-9_]+$`) are required.
-`area` is optional, a single line of at most 100 characters. Other fields are
+`area` is optional, a room name matching `^[A-Za-z0-9 '&-]{1,50}$`. Other fields are
 ignored. A request with no satellite is refused, so Home Assistant answers it
 itself.
 Answers at once: `202 {"accepted": true, "id": "voice-…"}`, `401` without the

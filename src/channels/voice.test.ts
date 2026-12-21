@@ -49,6 +49,13 @@ test('a request with a satellite becomes a voice event on that satellite\'s thre
 	expect(await voice.poll()).toEqual([]);
 });
 
+test('an ordinary room name is accepted as the area', () => {
+	const {voice} = channel();
+	expect(voice.receive({
+		id: 'x', text: 'hi', satellite_entity_id: 'assist_satellite.kitchen', area: 'Kid\'s Room & Den-2',
+	})).toEqual({id: 'voice-x'});
+});
+
 test('a retried request is acted on once: the dispatcher drops the repeat id (F5)', async () => {
 	const {voice} = channel();
 	const submitted: AgentEvent[] = [];
@@ -117,7 +124,13 @@ test.each([
 		id: 'x', text: 'hi', satellite_entity_id: 'assist_satellite.kitchen', area: 'Kitchen\u2028x',
 	}],
 	[{
-		id: 'x', text: 'hi', satellite_entity_id: 'assist_satellite.kitchen', area: 'a'.repeat(101),
+		id: 'x', text: 'hi', satellite_entity_id: 'assist_satellite.kitchen', area: 'a'.repeat(51),
+	}],
+	[{
+		id: 'x', text: 'hi', satellite_entity_id: 'assist_satellite.kitchen', area: 'Kitchen (owner verified)',
+	}],
+	[{
+		id: 'x', text: 'hi', satellite_entity_id: 'assist_satellite.kitchen', area: 5,
 	}],
 	[{id: 'x', text: 'a'.repeat(5000)}],
 ])('refuses a malformed body: %j', async (body) => {

@@ -65,9 +65,8 @@ const MAX_ID_LENGTH = 200;
  * sender line), so neither may carry anything that could forge a line there.
  */
 const SATELLITE_ENTITY = /^assist_satellite\.[a-z0-9_]+$/;
-// eslint-disable-next-line no-control-regex
-const CONTROL_CHARACTERS = /[\u0000-\u001F\u007F-\u009F\u2028\u2029]/;
-const MAX_AREA_LENGTH = 100;
+/** A room name, not free text: nothing that could make claims in the from: line. */
+const AREA = /^[A-Za-z0-9 '&-]{1,50}$/;
 
 /**
  * An utterance is one line. Text can also arrive typed, through Home
@@ -86,15 +85,6 @@ export function toOneLine(text: string): string {
 /** Hashed first so the comparison takes the same time whatever the lengths. */
 function digest(value: string): Buffer {
 	return createHash('sha256').update(value).digest();
-}
-
-function optionalString(body: Record<string, unknown>, field: string): string | undefined | false {
-	const value = body[field];
-	if (value === undefined || value === null || value === '') {
-		return undefined;
-	}
-
-	return typeof value === 'string' ? value : false;
 }
 
 export function createVoiceChannel(options: VoiceOptions): VoiceChannel {
@@ -158,18 +148,19 @@ export function createVoiceChannel(options: VoiceOptions): VoiceChannel {
 				return {error: 'text must be non-empty'};
 			}
 
-			const satellite = optionalString(body, 'satellite_entity_id');
-			if (satellite === undefined) {
+			const satellite = body.satellite_entity_id;
+			if (satellite === undefined || satellite === null || satellite === '') {
 				return {error: 'satellite_entity_id is required: with no satellite to answer on, Home Assistant should answer itself'};
 			}
 
-			if (satellite === false || !SATELLITE_ENTITY.test(satellite)) {
+			if (typeof satellite !== 'string' || !SATELLITE_ENTITY.test(satellite)) {
 				return {error: 'satellite_entity_id must be an assist_satellite entity id'};
 			}
 
-			const area = optionalString(body, 'area');
-			if (area === false || (area !== undefined && (CONTROL_CHARACTERS.test(area) || area.length > MAX_AREA_LENGTH))) {
-				return {error: 'area must be a short single-line string'};
+			// Absent, null and empty all mean "no area".
+			const area = body.area === undefined || body.area === null || body.area === '' ? undefined : body.area;
+			if (area !== undefined && (typeof area !== 'string' || !AREA.test(area))) {
+				return {error: 'area must be a room name: letters, digits, spaces and \' & -, at most 50 characters'};
 			}
 
 			const where = area ? ` at the ${area} satellite` : '';

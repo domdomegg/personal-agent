@@ -122,13 +122,17 @@ spoken back on the satellite that heard them.
   there is no channel. But anyone in earshot of a satellite can be heard, so voice is the
   exception to S1: events say the speaker is unverified, and the agent asks itself whether
   it would matter if someone else in the room had asked. If so it confirms on WhatsApp,
-  and only a real WhatsApp message from the owner counts as the confirmation. A
+  and only a real WhatsApp message from the owner counts as the confirmation. Any
+  lasting change made at a voice request (schedule, config, notes or memory, CLAUDE
+  files, code) always counts as mattering, so an unverified speaker cannot plant
+  something that later fires or reads as owner-authored. A
   speaker-identification check may relax this later.
 - **One line, fixed fields.** Text is collapsed to a single line (all whitespace and
   control characters, Unicode line separators included, become single spaces), so it
   cannot close the message fence and forge another envelope. The satellite and area land
   outside the fence, so the satellite must be an `assist_satellite.<snake_case>` id and
-  the area a short single line. The id is at most 200 characters.
+  the area a room name matching `^[A-Za-z0-9 '&-]{1,50}$`. The id is at most 200
+  characters.
 - **Dedupe (F5)** is on Home Assistant's request id, as `voice-<id>`.
 - **Egress** is `assist_satellite.announce` on the originating satellite, called by the
   service over the same Home Assistant MCP server the agent already uses — no Home
