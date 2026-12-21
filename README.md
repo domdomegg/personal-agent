@@ -70,14 +70,16 @@ Config lives in `agent.config.json` (`AGENT_CONFIG` to override), state in
 
 ### Voice (Home Assistant)
 
-Set `VOICE_TOKEN` (an environment variable, not config, so it stays out of the
-repo; at least 16 characters, e.g. `openssl rand -hex 32`) and the viewer's port
-also takes voice requests from Home Assistant. Home Assistant does wake word,
+Set `VOICE_ALLOWED_SA` to the Kubernetes identity allowed to call, e.g.
+`system:serviceaccount:default:ha`, and the viewer's port also takes voice
+requests from Home Assistant. It is not a secret: callers authenticate with
+their own service-account token, which this checks with a Kubernetes
+TokenReview, so there is no shared secret to store or lose across a restart. Home Assistant does wake word,
 speech-to-text and text-to-speech; this sees only text.
 
 ```
 POST /api/voice
-Authorization: Bearer $VOICE_TOKEN
+Authorization: Bearer <projected service-account token, audience personal-agent-voice>
 Content-Type: application/json
 
 {"id": "…", "text": "what's on today", "satellite_entity_id": "assist_satellite.kitchen", "area": "Kitchen"}
@@ -89,8 +91,11 @@ Content-Type: application/json
 `area` is optional, a room name matching `^[A-Za-z0-9 '&-]{1,50}$`. Other fields are
 ignored. A request with no satellite is refused, so Home Assistant answers it
 itself.
-Answers at once: `202 {"accepted": true, "id": "voice-…"}`, `401` without the
-token, `400` for a malformed body. The reply comes later, announced on
+Answers at once: `202 {"accepted": true, "id": "voice-…"}`; `401` when the
+token is missing, invalid, not for the `personal-agent-voice` audience, or from
+another identity; `503` when the TokenReview could not be made (fails closed);
+`400` for a malformed body; `404` when the channel is off. A successful review
+is reused for up to 60 seconds per token. The reply comes later, announced on
 `satellite_entity_id` with `assist_satellite.announce` through the agent's
 Home Assistant MCP server (`home-assistant__ha_call_service` on `mcpServer`).
 
@@ -98,8 +103,20 @@ The token authenticates Home Assistant, not whoever spoke: anyone in earshot
 of a satellite is heard. The agent is told the speaker is unverified and
 confirms on WhatsApp anything that would matter if someone else had asked.
 The endpoint is meant to be reached in-cluster, not through the viewer's
-authenticating ingress. The token is removed from `process.env` at startup, so
-it is not passed to the Claude Code child's environment.
+authenticating ingress.
+
+What the cluster needs:
+
+- **This pod** calls `POST /apis/authentication.k8s.io/v1/tokenreviews` as its
+  own service account, so that account needs a ClusterRoleBinding to
+  `system:auth-delegator`, and the pod needs its service-account token
+  mounted (`automountServiceAccountToken` on). It reads
+  `/var/run/secrets/kubernetes.io/serviceaccount/{token,ca.crt}` and
+  `KUBERNETES_SERVICE_HOST`/`PORT`; without them the channel stays off and
+  says so in the log.
+- **The caller** needs a projected `serviceAccountToken` volume with
+  `audience: personal-agent-voice`, and must re-read the file for each
+  request, since the kubelet rotates it.
 
 If the config fails to load, the last known-good copy is used and you are told —
 so the agent can break its own config and still be reachable to fix it.

@@ -20,6 +20,7 @@ import {
 	createWebChannel, WEB_CHANNEL_ID, WEB_THREAD_ID, type WebChannel,
 } from './channels/web.js';
 import {createVoiceChannel, VOICE_CHANNEL_ID, type VoiceChannel} from './channels/voice.js';
+import {createTokenReviewer, inClusterTransport, type ReviewTransport} from './channels/tokenReview.js';
 
 export type * from './types.js';
 export {Runner} from './runner.js';
@@ -42,10 +43,14 @@ export type AgentOptions = {
 	lingerMs?: number | undefined;
 	sessionExists?: boolean | undefined;
 	/**
-	 * Shared secret for Home Assistant voice requests (`VOICE_TOKEN`). Unset,
-	 * there is no voice channel. Needs the viewer, whose port it listens on.
+	 * The one Kubernetes identity allowed to send voice requests, e.g.
+	 * `system:serviceaccount:default:home-assistant` (`VOICE_ALLOWED_SA`).
+	 * Unset, there is no voice channel. Needs the viewer, whose port it
+	 * listens on, and the in-cluster service-account files.
 	 */
-	voiceToken?: string | undefined;
+	voiceAllowedServiceAccount?: string | undefined;
+	/** Overrides the in-cluster TokenReview call; for tests. */
+	voiceTransport?: ReviewTransport | undefined;
 	log?: ((message: string, detail?: unknown) => void) | undefined;
 };
 
@@ -95,43 +100,43 @@ export function createAgent(options: AgentOptions): Agent {
 		holder.runner?.noteReplySent(channelId, threadId);
 	});
 
-	// The viewer's message box. Only when the viewer runs, since it is the only
-	// way in; tests that pass their own channels get none.
-	const web: WebChannel | undefined = !options.channels && config.viewer.enabled
-		? createWebChannel({
-			onSent() {
-				holder.runner?.noteReplySent(WEB_CHANNEL_ID, WEB_THREAD_ID);
-			},
-			// Reply texts live next to the dispatcher's state so they survive restarts.
-			storePath: join(dirname(options.statePath), 'web-replies.jsonl'),
-		})
-		: undefined;
-	if (web) {
-		channels.push(web);
-	}
-
-	// Home Assistant voice requests, on the viewer's port like the web box. A
-	// bad token disables the channel rather than the agent: the token comes
-	// from the deployment, and a crash-loop would leave nothing to report it.
+	// Channels that arrive through the viewer's port: its message box, and Home
+	// Assistant voice requests. Tests that pass their own channels get neither.
+	let web: WebChannel | undefined;
 	let voice: VoiceChannel | undefined;
-	if (!options.channels && options.voiceToken && !config.viewer.enabled) {
-		log('voice channel disabled: viewer off');
-	} else if (!options.channels && options.voiceToken) {
-		try {
+	if (!options.channels) {
+		if (config.viewer.enabled) {
+			web = createWebChannel({
+				onSent() {
+					holder.runner?.noteReplySent(WEB_CHANNEL_ID, WEB_THREAD_ID);
+				},
+				// Reply texts live next to the dispatcher's state so they survive restarts.
+				storePath: join(dirname(options.statePath), 'web-replies.jsonl'),
+			});
+			channels.push(web);
+		}
+
+		// Off unless an allowed caller is configured. Each misconfiguration is
+		// logged and leaves the channel off rather than the agent down.
+		const allowedUser = options.voiceAllowedServiceAccount;
+		const transport = allowedUser ? (options.voiceTransport ?? inClusterTransport()) : undefined;
+		if (!allowedUser) {
+			// Not configured: nothing to say.
+		} else if (!config.viewer.enabled) {
+			log('voice channel disabled: viewer off');
+		} else if (!transport) {
+			log('voice channel disabled: not in cluster (no service-account token or KUBERNETES_SERVICE_HOST)');
+		} else {
 			voice = createVoiceChannel({
-				token: options.voiceToken,
+				authorize: createTokenReviewer({allowedUser, transport}),
 				call,
 				onSent(threadId) {
 					holder.runner?.noteReplySent(VOICE_CHANNEL_ID, threadId);
 				},
 			});
-		} catch (error) {
-			log('voice channel disabled', error);
+			channels.push(voice);
+			log('voice channel enabled', {allowedUser});
 		}
-	}
-
-	if (voice) {
-		channels.push(voice);
 	}
 
 	const runner = new Runner({

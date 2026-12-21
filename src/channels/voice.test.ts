@@ -7,30 +7,15 @@ import {Dispatcher} from '../dispatcher.js';
 import {formatEvent} from '../runner.js';
 import type {AgentEvent} from '../types.js';
 
-const TOKEN = 'a-long-enough-test-token';
-
 function channel(overrides: Partial<Parameters<typeof createVoiceChannel>[0]> = {}) {
 	const call = vi.fn(async () => ({success: true}));
 	const voice = createVoiceChannel({
-		token: TOKEN,
+		authorize: async () => 'ok',
 		call,
 		...overrides,
 	});
 	return {voice, call};
 }
-
-test('only the shared token is accepted (S1)', () => {
-	const {voice} = channel();
-	expect(voice.authorize(`Bearer ${TOKEN}`)).toBe(true);
-	expect(voice.authorize(`Bearer ${TOKEN}x`)).toBe(false);
-	expect(voice.authorize(TOKEN)).toBe(false);
-	expect(voice.authorize('Bearer ')).toBe(false);
-	expect(voice.authorize(undefined)).toBe(false);
-});
-
-test('refuses to run on a short token', () => {
-	expect(() => channel({token: 'short'})).toThrow(/16/);
-});
 
 test('a request with a satellite becomes a voice event on that satellite\'s thread, once', async () => {
 	const {voice} = channel();

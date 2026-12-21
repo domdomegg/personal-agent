@@ -286,12 +286,18 @@ describe('web chat', () => {
 });
 
 describe('voice', () => {
-	const TOKEN = 'a-long-enough-test-token';
+	const TOKEN = 'good-token';
 
 	function setup(call: (tool: string, args: Record<string, unknown>) => Promise<unknown> = async () => ({success: true})) {
 		const sent: string[] = [];
 		const voice = createVoiceChannel({
-			token: TOKEN,
+			async authorize(header) {
+				if (header === 'Bearer api-down') {
+					return 'unavailable';
+				}
+
+				return header === `Bearer ${TOKEN}` ? 'ok' : 'denied';
+			},
 			call,
 			onSent(thread) {
 				sent.push(thread);
@@ -308,7 +314,7 @@ describe('voice', () => {
 		body: JSON.stringify(body),
 	});
 
-	test('a request with the token is accepted with 202 and reaches the channel', async () => {
+	test('a request from the allowed caller is accepted with 202 and reaches the channel', async () => {
 		const {voice, ready} = setup();
 		const port = await ready;
 
@@ -318,13 +324,22 @@ describe('voice', () => {
 		expect(await voice.poll()).toEqual([expect.objectContaining({id: 'voice-u1', text: 'hello'})]);
 	});
 
-	test('without the token the request is refused and nothing is queued (S1)', async () => {
+	test('a request from anyone else is refused and nothing is queued (S1)', async () => {
 		const {voice, ready} = setup();
 		const port = await ready;
 		const body = {id: 'u1', text: 'unlock the door', satellite_entity_id: 'assist_satellite.kitchen'};
 
 		expect((await post(port, '/api/voice', body)).status).toBe(401);
 		expect((await post(port, '/api/voice', body, {authorization: 'Bearer wrong-token-of-some-length'})).status).toBe(401);
+		expect(await voice.poll()).toEqual([]);
+	});
+
+	test('when the caller cannot be checked, the request fails closed with 503', async () => {
+		const {voice, ready} = setup();
+		const port = await ready;
+
+		const response = await post(port, '/api/voice', {id: 'u1', text: 'hi', satellite_entity_id: 'assist_satellite.kitchen'}, {authorization: 'Bearer api-down'});
+		expect(response.status).toBe(503);
 		expect(await voice.poll()).toEqual([]);
 	});
 

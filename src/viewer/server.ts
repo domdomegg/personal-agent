@@ -307,9 +307,9 @@ export function startViewer(options: ViewerOptions): Viewer {
 		}
 
 		// Home Assistant handing over something said to a satellite. Reachable
-		// in-cluster without the ingress auth, so the shared token is the owner
-		// check here (see channels/voice.ts). Answers at once: Home Assistant
-		// waits on this before giving up and asking its own assistant instead.
+		// in-cluster without the ingress auth, so the caller's service-account
+		// token is checked here (see channels/tokenReview.ts). Answers at once:
+		// Home Assistant waits on this before asking its own assistant instead.
 		if (url.pathname === '/api/voice' && options.voice) {
 			const {voice} = options;
 			if (request.method !== 'POST') {
@@ -317,12 +317,20 @@ export function startViewer(options: ViewerOptions): Viewer {
 				return;
 			}
 
-			if (!voice.authorize(request.headers.authorization)) {
-				send(401, 'application/json', JSON.stringify({error: 'bad or missing bearer token'}));
-				return;
-			}
+			void voice.authorize(request.headers.authorization).then(async (verdict) => {
+				// Fail closed, and say which way: 503 means "could not check",
+				// so Home Assistant answers itself either way.
+				if (verdict === 'unavailable') {
+					send(503, 'application/json', JSON.stringify({error: 'could not verify the caller'}));
+					return;
+				}
 
-			void readJson(request).then((result) => {
+				if (verdict !== 'ok') {
+					send(401, 'application/json', JSON.stringify({error: 'bad or missing bearer token'}));
+					return;
+				}
+
+				const result = await readJson(request);
 				const received = 'error' in result ? result : voice.receive(result.value);
 				if ('error' in received) {
 					send(400, 'application/json', JSON.stringify(received));

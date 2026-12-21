@@ -24,19 +24,13 @@ if (warning) {
 	log('CONFIG WARNING', warning);
 }
 
-// Kept out of agent.config.json, which the agent edits and commits (S4), and
-// removed from process.env once read, so it is not passed to the Claude Code
-// child's environment. (Still readable in this process's own
-// /proc/<pid>/environ by anything running as the same user; the token only
-// lets a caller hand the agent an unverified one-line request anyway.)
-const voiceToken = process.env.VOICE_TOKEN?.trim() || undefined;
-delete process.env.VOICE_TOKEN;
-
 const agent = createAgent({
 	config,
 	statePath,
 	configPath,
-	voiceToken,
+	// Not a secret: who may call, not a credential. From the environment so
+	// it is set by the deployment, and survives self-restarts.
+	voiceAllowedServiceAccount: process.env.VOICE_ALLOWED_SA?.trim() || undefined,
 	log,
 });
 agent.start();

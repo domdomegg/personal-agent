@@ -11,8 +11,8 @@
  * agent already uses for Home Assistant, so this channel holds no Home
  * Assistant credential of its own.
  *
- * The shared token (compared in constant time) authenticates Home Assistant,
- * not the speaker: anyone in earshot of a satellite — a guest, the TV, a phone
+ * Home Assistant authenticates with its Kubernetes service-account identity
+ * (see tokenReview.ts). That authenticates Home Assistant, not the speaker: anyone in earshot of a satellite — a guest, the TV, a phone
  * on speaker — can be heard. So requests are not presented as the owner's.
  * The sender line says the speaker is unverified, and CLAUDE.md has the agent
  * confirm anything consequential on WhatsApp first.
@@ -22,9 +22,10 @@
  * a message on the owner's WhatsApp thread, but then an unverified speaker's
  * words sat in the very thread whose "yes" counts as the owner's.
  */
-import {createHash, randomUUID, timingSafeEqual} from 'node:crypto';
+import {randomUUID} from 'node:crypto';
 import type {AgentEvent, Channel} from '../types.js';
 import type {McpCaller} from '../mcp.js';
+import type {Verdict} from './tokenReview.js';
 
 export const VOICE_CHANNEL_ID = 'voice';
 
@@ -40,8 +41,8 @@ export type VoiceRequest = {
 };
 
 export type VoiceChannel = Channel & {
-	/** True when the Authorization header carries the shared token. */
-	authorize: (authorization: string | undefined) => boolean;
+	/** Whether the Authorization header identifies the allowed caller. */
+	authorize: (authorization: string | undefined) => Promise<Verdict>;
 	/** Validate and queue a request. Returns the event id, or why it was refused. */
 	receive: (body: unknown) => {id: string} | {error: string};
 	/** Speak a reply on a satellite. Returns an id for the transcript. */
@@ -49,8 +50,8 @@ export type VoiceChannel = Channel & {
 };
 
 export type VoiceOptions = {
-	/** The shared secret Home Assistant presents as `Authorization: Bearer <token>`. */
-	token: string;
+	/** Checks the caller's bearer token; see createTokenReviewer. */
+	authorize: (authorization: string | undefined) => Promise<Verdict>;
 	call: McpCaller;
 	/** Called after a reply is spoken, so the runner's reply-check stands down. */
 	onSent?: ((threadId: string) => void) | undefined;
@@ -82,18 +83,7 @@ export function toOneLine(text: string): string {
 	return text.replace(WHITESPACE_OR_CONTROL, ' ').trim();
 }
 
-/** Hashed first so the comparison takes the same time whatever the lengths. */
-function digest(value: string): Buffer {
-	return createHash('sha256').update(value).digest();
-}
-
 export function createVoiceChannel(options: VoiceOptions): VoiceChannel {
-	if (options.token.length < 16) {
-		// A guessable token is the whole owner check; refuse to run on one.
-		throw new Error('the voice token must be at least 16 characters');
-	}
-
-	const expected = digest(`Bearer ${options.token}`);
 	let pending: AgentEvent[] = [];
 
 	const say = async (thread: string, message: string): Promise<string> => {
@@ -120,9 +110,7 @@ export function createVoiceChannel(options: VoiceOptions): VoiceChannel {
 	return {
 		id: VOICE_CHANNEL_ID,
 
-		authorize(authorization) {
-			return authorization !== undefined && timingSafeEqual(digest(authorization), expected);
-		},
+		authorize: options.authorize,
 
 		receive(raw) {
 			if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) {

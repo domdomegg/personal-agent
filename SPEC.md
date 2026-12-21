@@ -76,7 +76,7 @@ not a technical control, and the service must not reimplement MCP-level permissi
 
 - S1. Only events from the owner start a run. Messages from anyone else on any channel
   are ignored entirely — not queued, not passed to Claude. The exception is voice: its
-  token authenticates Home Assistant, not the speaker, so voice events are presented as
+  service-account check authenticates Home Assistant, not the speaker, so voice events are presented as
   unverified and the agent confirms anything that would matter on WhatsApp first (see
   Voice channel).
 - S2. Third-party content reaches the agent only when the owner forwards or quotes it,
@@ -117,9 +117,12 @@ spoken back on the satellite that heard them.
   `/api/voice` on the viewer's port and gets `202` straight away; it says nothing
   itself. If the agent does not accept within a few seconds, Home Assistant answers
   with its own assistant instead, so a down agent costs only that delay.
-- **The token authenticates Home Assistant, not the speaker.** Home Assistant presents a
-  shared token (`VOICE_TOKEN`) as a bearer token, compared in constant time; without it
-  there is no channel. But anyone in earshot of a satellite can be heard, so voice is the
+- **Home Assistant is authenticated, not the speaker.** Home Assistant presents a
+  projected Kubernetes service-account token (audience `personal-agent-voice`) as a
+  bearer token. The service checks it with a TokenReview, made as its own service
+  account, and accepts only the identity in `VOICE_ALLOWED_SA`; without that setting
+  there is no channel. If the review cannot be made the request is refused with `503`
+  (fail closed); successful reviews are cached for at most 60 s per token. But anyone in earshot of a satellite can be heard, so voice is the
   exception to S1: events say the speaker is unverified, and the agent asks itself whether
   it would matter if someone else in the room had asked. If so it confirms on WhatsApp,
   and only a real WhatsApp message from the owner counts as the confirmation. Any
