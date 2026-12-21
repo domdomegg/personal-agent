@@ -95,8 +95,8 @@ export function createVoiceChannel(options: VoiceOptions): VoiceChannel {
 			domain: 'assist_satellite',
 			service: 'announce',
 			entity_id: thread,
-			// No chime first: on a Voice PE it silences this and every later
-			// announcement until the device is power-cycled (seen 2026-12-21).
+			// No chime first: on Adam's Voice PEs (test firmware, 2026-12-21) it
+			// silenced the speaker until a power cycle. Cause unknown.
 			data: {message, preannounce: false},
 			// Announcing has no state change to wait for.
 			wait: false,
