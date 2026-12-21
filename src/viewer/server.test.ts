@@ -288,7 +288,9 @@ describe('web chat', () => {
 describe('voice', () => {
 	const TOKEN = 'good-token';
 
-	function setup(call: (tool: string, args: Record<string, unknown>) => Promise<unknown> = async () => ({success: true})) {
+	const spoken = (args: Record<string, unknown>) => ({success: true, result: [{entity_id: args.entity_id, state: 'responding'}, {entity_id: args.entity_id, state: 'idle'}]});
+
+	function setup(call: (tool: string, args: Record<string, unknown>) => Promise<unknown> = async (_tool, args) => spoken(args)) {
 		const sent: string[] = [];
 		const voice = createVoiceChannel({
 			async authorize(header) {
@@ -355,7 +357,7 @@ describe('voice', () => {
 		const calls: unknown[] = [];
 		const {sent, ready} = setup(async (_tool, args) => {
 			calls.push(args);
-			return {success: true};
+			return spoken(args);
 		});
 		const port = await ready;
 

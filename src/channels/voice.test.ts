@@ -7,8 +7,17 @@ import {Dispatcher} from '../dispatcher.js';
 import {formatEvent} from '../runner.js';
 import type {AgentEvent} from '../types.js';
 
+/** What ha-mcp answers for a real announce: the satellite's state changes. */
+function spoken(entityId: unknown) {
+	return {
+		success: true,
+		message: 'Successfully executed assist_satellite.announce',
+		result: [{entity_id: entityId, state: 'responding'}, {entity_id: entityId, state: 'idle'}],
+	};
+}
+
 function channel(overrides: Partial<Parameters<typeof createVoiceChannel>[0]> = {}) {
-	const call = vi.fn(async () => ({success: true}));
+	const call = vi.fn(async (_tool: string, args: Record<string, unknown>) => spoken(args.entity_id));
 	const voice = createVoiceChannel({
 		authorize: async () => 'ok',
 		call,
@@ -150,6 +159,23 @@ test.each([
 	const {voice} = channel({onSent, call: vi.fn(async () => result)});
 	await expect(voice.say('assist_satellite.kitchen', 'hi')).rejects.toThrow(/announce failed/);
 	expect(onSent).not.toHaveBeenCalled();
+});
+
+test('an announce that changed no satellite state (missing or unavailable satellite) is an error', async () => {
+	const onSent = vi.fn();
+	const {voice} = channel({onSent, call: vi.fn(async () => ({success: true, result: [], message: 'Successfully executed assist_satellite.announce'}))});
+	await expect(voice.say('assist_satellite.kitchen', 'hi')).rejects.toThrow(/satellite unavailable/);
+
+	const other = channel({onSent, call: vi.fn(async () => spoken('assist_satellite.office'))}).voice;
+	await expect(other.say('assist_satellite.kitchen', 'hi')).rejects.toThrow(/satellite unavailable/);
+	expect(onSent).not.toHaveBeenCalled();
+});
+
+test('ha-mcp\'s timeout on a long announcement (partial, no result) counts as spoken', async () => {
+	const onSent = vi.fn();
+	const {voice} = channel({onSent, call: vi.fn(async () => ({success: true, partial: true, message: 'timed out waiting'}))});
+	await expect(voice.say('assist_satellite.kitchen', 'a long one')).resolves.toMatch(/^voice-reply-/);
+	expect(onSent).toHaveBeenCalledWith('assist_satellite.kitchen');
 });
 
 test('a failed announce is an error, and is not counted as a reply', async () => {

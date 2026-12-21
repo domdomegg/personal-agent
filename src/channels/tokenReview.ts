@@ -52,7 +52,8 @@ export function inClusterTransport(dir = SA_DIR, env: NodeJS.ProcessEnv = proces
 			method: 'POST',
 			path: '/apis/authentication.k8s.io/v1/tokenreviews',
 			ca,
-			timeout: 2500,
+			// A deadline for the whole exchange; `timeout` would only be idle time.
+			signal: AbortSignal.timeout(2500),
 			headers: {
 				authorization: `Bearer ${readFileSync(tokenPath, 'utf8').trim()}`,
 				'content-type': 'application/json',
@@ -73,7 +74,6 @@ export function inClusterTransport(dir = SA_DIR, env: NodeJS.ProcessEnv = proces
 			});
 			res.on('error', reject);
 		});
-		req.on('timeout', () => req.destroy(new Error('TokenReview timed out')));
 		req.on('error', reject);
 		req.end(payload);
 	});

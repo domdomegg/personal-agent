@@ -20,7 +20,7 @@ import {
 	createWebChannel, WEB_CHANNEL_ID, WEB_THREAD_ID, type WebChannel,
 } from './channels/web.js';
 import {createVoiceChannel, VOICE_CHANNEL_ID, type VoiceChannel} from './channels/voice.js';
-import {createTokenReviewer, inClusterTransport, type ReviewTransport} from './channels/tokenReview.js';
+import {createTokenReviewer, inClusterTransport} from './channels/tokenReview.js';
 
 export type * from './types.js';
 export {Runner} from './runner.js';
@@ -49,8 +49,6 @@ export type AgentOptions = {
 	 * listens on, and the in-cluster service-account files.
 	 */
 	voiceAllowedServiceAccount?: string | undefined;
-	/** Overrides the in-cluster TokenReview call; for tests. */
-	voiceTransport?: ReviewTransport | undefined;
 	log?: ((message: string, detail?: unknown) => void) | undefined;
 };
 
@@ -119,7 +117,7 @@ export function createAgent(options: AgentOptions): Agent {
 		// Off unless an allowed caller is configured. Each misconfiguration is
 		// logged and leaves the channel off rather than the agent down.
 		const allowedUser = options.voiceAllowedServiceAccount;
-		const transport = allowedUser ? (options.voiceTransport ?? inClusterTransport()) : undefined;
+		const transport = allowedUser ? (inClusterTransport()) : undefined;
 		if (!allowedUser) {
 			// Not configured: nothing to say.
 		} else if (!config.viewer.enabled) {
