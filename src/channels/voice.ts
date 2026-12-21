@@ -11,9 +11,11 @@
  * agent already uses for Home Assistant, so this channel holds no Home
  * Assistant credential of its own.
  *
- * Owner check (S1): possession of the shared token. Home Assistant is the
- * only thing that should hold it, and it only forwards what was said to the
- * owner's own satellites. Compared in constant time.
+ * The shared token (compared in constant time) authenticates Home Assistant,
+ * not the speaker: anyone in earshot of a satellite — a guest, the TV, a phone
+ * on speaker — can be heard. So requests are not presented as the owner's.
+ * The sender line says the speaker is unverified, and CLAUDE.md has the agent
+ * confirm anything consequential on WhatsApp first.
  *
  * A request with no satellite to answer on (typed into Assist, say) is handed
  * to the agent as a message on the fallback thread — the owner's WhatsApp —
@@ -30,10 +32,8 @@ export type VoiceRequest = {
 	/** Unique per utterance; a retry with the same id is dropped (F5). */
 	id: string;
 	text: string;
-	device_id?: string | undefined;
 	/** The assist_satellite entity that heard it, and so should answer. */
 	satellite_entity_id?: string | undefined;
-	conversation_id?: string | undefined;
 	/** Area name of the satellite, for "turn the lights on in here". */
 	area?: string | undefined;
 };
@@ -64,6 +64,15 @@ export type VoiceOptions = {
 /** Far beyond any utterance; only here to bound memory. */
 const MAX_TEXT_LENGTH = 4000;
 
+/**
+ * Both land outside the message fence (thread in the header, area in the
+ * sender line), so neither may carry anything that could forge a line there.
+ */
+const SATELLITE_ENTITY = /^assist_satellite\.[a-z0-9_]+$/;
+// eslint-disable-next-line no-control-regex
+const CONTROL_CHARACTERS = /[\u0000-\u001F\u007F-\u009F\u2028\u2029]/;
+const MAX_AREA_LENGTH = 100;
+
 /** Hashed first so the comparison takes the same time whatever the lengths. */
 function digest(value: string): Buffer {
 	return createHash('sha256').update(value).digest();
@@ -88,7 +97,7 @@ export function createVoiceChannel(options: VoiceOptions): VoiceChannel {
 	let pending: AgentEvent[] = [];
 
 	const say = async (thread: string, message: string): Promise<string> => {
-		if (!thread.startsWith('assist_satellite.')) {
+		if (!SATELLITE_ENTITY.test(thread)) {
 			throw new Error(`not a satellite: ${thread}`);
 		}
 
@@ -134,26 +143,21 @@ export function createVoiceChannel(options: VoiceOptions): VoiceChannel {
 				return {error: 'text too long'};
 			}
 
-			const fields: Record<string, string | undefined> = {};
-			for (const field of ['device_id', 'satellite_entity_id', 'conversation_id', 'area']) {
-				const value = optionalString(body, field);
-				if (value === false) {
-					return {error: `${field} must be a string`};
-				}
-
-				fields[field] = value;
+			const satellite = optionalString(body, 'satellite_entity_id');
+			if (satellite === false || (satellite !== undefined && !SATELLITE_ENTITY.test(satellite))) {
+				return {error: 'satellite_entity_id must be an assist_satellite entity id'};
 			}
 
-			const satellite = fields.satellite_entity_id;
-			if (satellite !== undefined && !satellite.startsWith('assist_satellite.')) {
-				return {error: 'satellite_entity_id must be an assist_satellite entity'};
+			const area = optionalString(body, 'area');
+			if (area === false || (area !== undefined && (CONTROL_CHARACTERS.test(area) || area.length > MAX_AREA_LENGTH))) {
+				return {error: 'area must be a short single-line string'};
 			}
 
 			if (satellite === undefined && !options.fallback) {
 				return {error: 'no satellite to answer on, and no fallback channel configured'};
 			}
 
-			const where = fields.area ? ` in ${fields.area}` : '';
+			const where = area ? ` at the ${area} satellite` : '';
 			const eventId = `voice-${id}`;
 			pending.push({
 				id: eventId,
@@ -165,8 +169,8 @@ export function createVoiceChannel(options: VoiceOptions): VoiceChannel {
 				text,
 				timestamp: new Date(),
 				sender: satellite
-					? `the owner, spoken${where}`
-					: `the owner, spoken${where} with no speaker to answer on`,
+					? `spoken${where} (speaker not verified)`
+					: 'spoken with no satellite to answer on (speaker not verified)',
 			});
 			return {id: eventId};
 		},
@@ -179,8 +183,11 @@ export function createVoiceChannel(options: VoiceOptions): VoiceChannel {
 
 		say,
 
-		async send(message) {
-			await say(message.threadId, message.text);
+		// Like the web channel: replies are the agent's own sends, so the
+		// reply-check and transcript see them. Fail loudly rather than speak
+		// something nobody can trace.
+		async send() {
+			throw new Error('the voice channel has no harness-side send: the agent replies via the viewer\'s /api/voice/send_message');
 		},
 	};
 }

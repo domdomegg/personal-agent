@@ -80,11 +80,12 @@ POST /api/voice
 Authorization: Bearer $VOICE_TOKEN
 Content-Type: application/json
 
-{"id": "…", "text": "what's on today", "satellite_entity_id": "assist_satellite.kitchen",
- "device_id": "…", "conversation_id": "…", "area": "Kitchen"}
+{"id": "…", "text": "what's on today", "satellite_entity_id": "assist_satellite.kitchen", "area": "Kitchen"}
 ```
 
 Only `id` (unique per utterance; repeats are dropped) and `text` are required.
+`satellite_entity_id` must match `^assist_satellite\.[a-z0-9_]+$`; `area` is a
+single line of at most 100 characters. Other fields are ignored.
 Answers at once: `202 {"accepted": true, "id": "voice-…"}`, `401` without the
 token, `400` for a malformed body. The reply comes later, announced on
 `satellite_entity_id` with `assist_satellite.announce` through the agent's
@@ -92,8 +93,11 @@ Home Assistant MCP server (`home-assistant__ha_call_service` on `mcpServer`).
 With no satellite, the reply goes to the owner's WhatsApp, or the request is
 refused if there is no WhatsApp channel.
 
-The token is the owner check: the endpoint is meant to be reached in-cluster,
-not through the viewer's authenticating ingress.
+The token authenticates Home Assistant, not whoever spoke: anyone in earshot
+of a satellite is heard. The agent is told the speaker is unverified and
+confirms anything consequential on WhatsApp first. The endpoint is meant to be
+reached in-cluster, not through the viewer's authenticating ingress. The token
+is removed from the environment at startup, so Claude Code never sees it.
 
 If the config fails to load, the last known-good copy is used and you are told —
 so the agent can break its own config and still be reachable to fix it.

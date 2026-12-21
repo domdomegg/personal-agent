@@ -115,7 +115,7 @@ export function createAgent(options: AgentOptions): Agent {
 	// from the deployment, and a crash-loop would leave nothing to report it.
 	const ownerJid = config.channels.whatsapp?.ownerJids[0];
 	let voice: VoiceChannel | undefined;
-	if (options.voiceToken && config.viewer.enabled) {
+	if (!options.channels && options.voiceToken && config.viewer.enabled) {
 		try {
 			voice = createVoiceChannel({
 				token: options.voiceToken,

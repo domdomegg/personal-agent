@@ -24,12 +24,17 @@ if (warning) {
 	log('CONFIG WARNING', warning);
 }
 
+// Kept out of agent.config.json, which the agent edits and commits (S4), and
+// removed from the environment once read, so the Claude Code child (and every
+// command it runs) never sees it.
+const voiceToken = process.env.VOICE_TOKEN?.trim() || undefined;
+delete process.env.VOICE_TOKEN;
+
 const agent = createAgent({
 	config,
 	statePath,
 	configPath,
-	// Kept out of agent.config.json, which the agent edits and commits (S4).
-	voiceToken: process.env.VOICE_TOKEN?.trim() || undefined,
+	voiceToken,
 	log,
 });
 agent.start();

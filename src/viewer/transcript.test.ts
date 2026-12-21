@@ -84,7 +84,7 @@ test('a voice message, whose sender line has spaces, shows just its body', async
 	const path = write([{
 		type: 'user',
 		timestamp: '2026-12-21T16:00:00Z',
-		message: {role: 'user', content: '[message via voice — reply to thread assist_satellite.kitchen]\nfrom: the owner, spoken in Kitchen\n<<<MESSAGE\nwhat\'s on today\n MESSAGE'},
+		message: {role: 'user', content: '[message via voice — reply to thread assist_satellite.kitchen]\nfrom: spoken at the Kitchen satellite (speaker not verified)\n<<<MESSAGE\nwhat\'s on today\n MESSAGE'},
 	}]);
 	expect(await readTranscript(path)).toEqual([
 		expect.objectContaining({

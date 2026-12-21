@@ -114,8 +114,14 @@ spoken back on the satellite that heard them.
   `/api/voice` on the viewer's port and gets `202` straight away; it says nothing
   itself. If the agent does not accept within a few seconds, Home Assistant answers
   with its own assistant instead, so a down agent costs only that delay.
-- **Owner check (S1, S3)** is possession of a shared token (`VOICE_TOKEN`), presented as
-  a bearer token and compared in constant time. Without the token there is no channel.
+- **The token authenticates Home Assistant, not the speaker.** Home Assistant presents a
+  shared token (`VOICE_TOKEN`) as a bearer token, compared in constant time; without it
+  there is no channel. But anyone in earshot of a satellite can be heard, so voice is not
+  an owner-verified channel in the S1 sense: events say the speaker is unverified, and
+  the agent confirms anything irreversible, outward-facing, financial or private on
+  WhatsApp before acting. A speaker-identification check may relax this later.
+- **Satellite and area** land outside the message fence, so the satellite must be an
+  `assist_satellite.<snake_case>` id and the area a short single line.
 - **Dedupe (F5)** is on Home Assistant's request id, as `voice-<id>`.
 - **Egress** is `assist_satellite.announce` on the originating satellite, called by the
   service over the same Home Assistant MCP server the agent already uses — no Home
