@@ -96,11 +96,37 @@ not a technical control, and the service must not reimplement MCP-level permissi
 
 ## Explicitly out of scope for v1
 
-Voice and Google Meet. Channels beyond WhatsApp and email. Group chats and mailing
+Google Meet. Channels beyond WhatsApp and email — since added: the web message box,
+and voice (below). Voice here means only Home Assistant's voice pipeline: Home
+Assistant does wake word, speech-to-text and text-to-speech, and this service sees
+text in and text out. No calls or audio handling of its own. Group chats and mailing
 lists. Multiple concurrent conversations. Non-owner senders.
 
 (A web UI was out of scope, but a read-only transcript viewer now exists under
 `src/viewer` — it renders the Claude Code session transcript and sends nothing.)
+
+## Voice channel
+
+Requests spoken to a Home Assistant voice satellite reach the agent, and the answer is
+spoken back on the satellite that heard them.
+
+- **Ingest is push.** Home Assistant's conversation agent POSTs the transcribed text to
+  `/api/voice` on the viewer's port and gets `202` straight away; it says nothing
+  itself. If the agent does not accept within a few seconds, Home Assistant answers
+  with its own assistant instead, so a down agent costs only that delay.
+- **Owner check (S1, S3)** is possession of a shared token (`VOICE_TOKEN`), presented as
+  a bearer token and compared in constant time. Without the token there is no channel.
+- **Dedupe (F5)** is on Home Assistant's request id, as `voice-<id>`.
+- **Egress** is `assist_satellite.announce` on the originating satellite, called by the
+  service over the same Home Assistant MCP server the agent already uses — no Home
+  Assistant credential of its own. The agent reaches it by POSTing to the loopback-only
+  `/api/voice/send_message`, like the web channel's reply path, so the service knows the
+  thread was answered.
+- **No satellite** (text typed into Assist, say): the request becomes a WhatsApp event
+  on the owner's chat and is answered there. With no WhatsApp channel it is refused,
+  and Home Assistant answers instead.
+- Like the web channel, an accepted request is held in memory until the next poll
+  (about a second): a restart in that window loses it.
 
 ## Agreed next steps
 

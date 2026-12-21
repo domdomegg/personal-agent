@@ -25,7 +25,12 @@ if (warning) {
 }
 
 const agent = createAgent({
-	config, statePath, configPath, log,
+	config,
+	statePath,
+	configPath,
+	// Kept out of agent.config.json, which the agent edits and commits (S4).
+	voiceToken: process.env.VOICE_TOKEN?.trim() || undefined,
+	log,
 });
 agent.start();
 

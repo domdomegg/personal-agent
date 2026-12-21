@@ -19,6 +19,7 @@ import {createEmailChannel} from './channels/email.js';
 import {
 	createWebChannel, WEB_CHANNEL_ID, WEB_THREAD_ID, type WebChannel,
 } from './channels/web.js';
+import {createVoiceChannel, VOICE_CHANNEL_ID, type VoiceChannel} from './channels/voice.js';
 
 export type * from './types.js';
 export {Runner} from './runner.js';
@@ -40,6 +41,11 @@ export type AgentOptions = {
 	claudePath?: string | undefined;
 	lingerMs?: number | undefined;
 	sessionExists?: boolean | undefined;
+	/**
+	 * Shared secret for Home Assistant voice requests (`VOICE_TOKEN`). Unset,
+	 * there is no voice channel. Needs the viewer, whose port it listens on.
+	 */
+	voiceToken?: string | undefined;
 	log?: ((message: string, detail?: unknown) => void) | undefined;
 };
 
@@ -104,6 +110,30 @@ export function createAgent(options: AgentOptions): Agent {
 		channels.push(web);
 	}
 
+	// Home Assistant voice requests, on the viewer's port like the web box. A
+	// bad token disables the channel rather than the agent: the token comes
+	// from the deployment, and a crash-loop would leave nothing to report it.
+	const ownerJid = config.channels.whatsapp?.ownerJids[0];
+	let voice: VoiceChannel | undefined;
+	if (options.voiceToken && config.viewer.enabled) {
+		try {
+			voice = createVoiceChannel({
+				token: options.voiceToken,
+				call,
+				fallback: ownerJid ? {channel: WHATSAPP_CHANNEL_ID, threadId: ownerJid} : undefined,
+				onSent(threadId) {
+					holder.runner?.noteReplySent(VOICE_CHANNEL_ID, threadId);
+				},
+			});
+		} catch (error) {
+			log('voice channel disabled', error);
+		}
+	}
+
+	if (voice) {
+		channels.push(voice);
+	}
+
 	const runner = new Runner({
 		sessionId: config.sessionId,
 		model: config.model,
@@ -166,6 +196,7 @@ export function createAgent(options: AgentOptions): Agent {
 						locateTranscript: () => locateTranscript(config.sessionId),
 						port: config.viewer.port,
 						web,
+						voice,
 						isRunning: () => holder.runner?.isRunning ?? false,
 					});
 					log('viewer started', {port: config.viewer.port});

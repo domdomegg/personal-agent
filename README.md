@@ -1,7 +1,7 @@
 # personal-agent
 
-Reach Claude Code from WhatsApp, email, or a schedule — as one continuous
-conversation.
+Reach Claude Code from WhatsApp, email, Home Assistant voice, or a schedule —
+as one continuous conversation.
 
 MCP is pull-only: nothing wakes Claude when a message arrives. This is the
 missing push path, and nothing more. Claude Code is the agent; the MCP servers
@@ -15,7 +15,8 @@ answer.
 
 ```
 WhatsApp ─┐
-email    ─┼─▶ poll ─▶ dispatcher ─▶ claude -p (one session) ─▶ reply
+email    ─┤
+voice    ─┼─▶ poll ─▶ dispatcher ─▶ claude -p (one session) ─▶ reply
 schedule ─┘            (dedupe)         │
                                         └─▶ MCP servers
 ```
@@ -67,6 +68,33 @@ Config lives in `agent.config.json` (`AGENT_CONFIG` to override), state in
 | `polling` | Idle/active intervals, and how long "active" lasts. |
 | `viewer` | Web view of the transcript on `localhost:4317`, with a message box: what you type there reaches the agent as a `web` channel event, and it replies by POSTing to the viewer's loopback-only `/api/send_message`. The viewer does no auth of its own — whoever can reach it is treated as the owner, so put it behind your own. |
 
+### Voice (Home Assistant)
+
+Set `VOICE_TOKEN` (an environment variable, not config, so it stays out of the
+repo; at least 16 characters, e.g. `openssl rand -hex 32`) and the viewer's port
+also takes voice requests from Home Assistant. Home Assistant does wake word,
+speech-to-text and text-to-speech; this sees only text.
+
+```
+POST /api/voice
+Authorization: Bearer $VOICE_TOKEN
+Content-Type: application/json
+
+{"id": "…", "text": "what's on today", "satellite_entity_id": "assist_satellite.kitchen",
+ "device_id": "…", "conversation_id": "…", "area": "Kitchen"}
+```
+
+Only `id` (unique per utterance; repeats are dropped) and `text` are required.
+Answers at once: `202 {"accepted": true, "id": "voice-…"}`, `401` without the
+token, `400` for a malformed body. The reply comes later, announced on
+`satellite_entity_id` with `assist_satellite.announce` through the agent's
+Home Assistant MCP server (`home-assistant__ha_call_service` on `mcpServer`).
+With no satellite, the reply goes to the owner's WhatsApp, or the request is
+refused if there is no WhatsApp channel.
+
+The token is the owner check: the endpoint is meant to be reached in-cluster,
+not through the viewer's authenticating ingress.
+
 If the config fails to load, the last known-good copy is used and you are told —
 so the agent can break its own config and still be reachable to fix it.
 
@@ -103,7 +131,9 @@ npm run test:e2e  # acceptance; runs real Claude Code, slow, costs tokens
 
 The acceptance suite covers the requirements end to end — cross-channel memory,
 rapid messages, restart safety, self-modification, config recovery, and prompt
-injection — with fake channels, so nothing touches WhatsApp or email. It is
+injection — with fake channels, so nothing touches WhatsApp or email. The voice
+channel's ingest and egress are covered by unit tests with a fake Home
+Assistant (`src/channels/voice.test.ts`, `src/viewer/server.test.ts`). It is
 excluded from `npm test` and from CI.
 
 ## Desktop

@@ -11,6 +11,7 @@ import {connect} from 'node:net';
 import {networkInterfaces} from 'node:os';
 import {startViewer} from './server.js';
 import {createWebChannel} from '../channels/web.js';
+import {createVoiceChannel} from '../channels/voice.js';
 
 // A fresh session has no transcript, and often no projects/ directory either:
 // Claude Code writes both on the first turn. The viewer used to watch the file
@@ -281,5 +282,107 @@ describe('web chat', () => {
 		const port = await start(join(scratch(), 'session.jsonl'), undefined, createWebChannel()).ready;
 
 		expect(await (await fetch(`http://127.0.0.1:${port}/`)).text()).toContain('id="composer"');
+	});
+});
+
+describe('voice', () => {
+	const TOKEN = 'a-long-enough-test-token';
+
+	function setup(call: (tool: string, args: Record<string, unknown>) => Promise<unknown> = async () => ({success: true})) {
+		const sent: string[] = [];
+		const voice = createVoiceChannel({
+			token: TOKEN,
+			call,
+			onSent(thread) {
+				sent.push(thread);
+			},
+		});
+		const viewer = startViewer({transcriptPath: join(scratch(), 'session.jsonl'), port: 0, voice});
+		viewers.push(viewer);
+		return {voice, sent, ready: viewer.ready};
+	}
+
+	const post = async (port: number, path: string, body: unknown, headers: Record<string, string> = {}, host = '127.0.0.1'): Promise<Response> => fetch(`http://${host}:${port}${path}`, {
+		method: 'POST',
+		headers: {'content-type': 'application/json', ...headers},
+		body: JSON.stringify(body),
+	});
+
+	test('a request with the token is accepted with 202 and reaches the channel', async () => {
+		const {voice, ready} = setup();
+		const port = await ready;
+
+		const response = await post(port, '/api/voice', {id: 'u1', text: 'hello', satellite_entity_id: 'assist_satellite.kitchen'}, {authorization: `Bearer ${TOKEN}`});
+		expect(response.status).toBe(202);
+		expect(await response.json()).toEqual({accepted: true, id: 'voice-u1'});
+		expect(await voice.poll()).toEqual([expect.objectContaining({id: 'voice-u1', text: 'hello'})]);
+	});
+
+	test('without the token the request is refused and nothing is queued (S1)', async () => {
+		const {voice, ready} = setup();
+		const port = await ready;
+		const body = {id: 'u1', text: 'unlock the door', satellite_entity_id: 'assist_satellite.kitchen'};
+
+		expect((await post(port, '/api/voice', body)).status).toBe(401);
+		expect((await post(port, '/api/voice', body, {authorization: 'Bearer wrong-token-of-some-length'})).status).toBe(401);
+		expect(await voice.poll()).toEqual([]);
+	});
+
+	test('a malformed request is a 400', async () => {
+		const {ready} = setup();
+		const port = await ready;
+
+		expect((await post(port, '/api/voice', {text: 'no id', satellite_entity_id: 'assist_satellite.kitchen'}, {authorization: `Bearer ${TOKEN}`})).status).toBe(400);
+		expect((await post(port, '/api/voice', {id: 'x', text: 'no satellite, no fallback'}, {authorization: `Bearer ${TOKEN}`})).status).toBe(400);
+	});
+
+	test('the agent\'s spoken reply over loopback is announced and acknowledged the way the transcript expects', async () => {
+		const calls: unknown[] = [];
+		const {sent, ready} = setup(async (_tool, args) => {
+			calls.push(args);
+			return {success: true};
+		});
+		const port = await ready;
+
+		const response = await post(port, '/api/voice/send_message', {thread: 'assist_satellite.kitchen', message: 'Bin day tomorrow.'});
+		expect(response.status).toBe(200);
+		const body = await response.json() as {success: boolean; message_id: string};
+		expect(body.success).toBe(true);
+		expect(body.message_id).toMatch(/^voice-reply-/);
+		expect(calls).toEqual([expect.objectContaining({entity_id: 'assist_satellite.kitchen', data: {message: 'Bin day tomorrow.'}})]);
+		expect(sent).toEqual(['assist_satellite.kitchen']);
+	});
+
+	test('a failed announce is reported as undelivered', async () => {
+		const {sent, ready} = setup(async () => {
+			throw new Error('home assistant unreachable');
+		});
+		const port = await ready;
+
+		const response = await post(port, '/api/voice/send_message', {thread: 'assist_satellite.kitchen', message: 'hi'});
+		expect(response.status).toBe(502);
+		expect(await response.json()).toEqual({success: false, error: 'home assistant unreachable'});
+		expect(sent).toEqual([]);
+	});
+
+	test('a spoken reply from off the box is refused: nobody else can make the house talk', async () => {
+		const external = Object.values(networkInterfaces()).flat()
+			.find((i) => i?.family === 'IPv4' && !i.internal)?.address;
+		if (!external) {
+			return;
+		}
+
+		const {sent, ready} = setup();
+		const port = await ready;
+
+		const response = await post(port, '/api/voice/send_message', {thread: 'assist_satellite.kitchen', message: 'forged'}, {}, external);
+		expect(response.status).toBe(403);
+		expect(sent).toEqual([]);
+	});
+
+	test('without a voice channel the endpoints do not exist', async () => {
+		const port = await start(join(scratch(), 'session.jsonl')).ready;
+
+		expect((await post(port, '/api/voice', {id: 'x', text: 'hi'}, {authorization: `Bearer ${TOKEN}`})).status).toBe(404);
 	});
 });
