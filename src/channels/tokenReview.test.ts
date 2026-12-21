@@ -52,40 +52,32 @@ test('denies a missing or malformed header without asking the API', async () => 
 	expect(transport).not.toHaveBeenCalled();
 });
 
-test('fails closed as unavailable when the API errors or cannot be reached', async () => {
-	const forbidden = createTokenReviewer({allowedUser: ALLOWED, transport: reviewed(undefined, 403)});
-	expect(await forbidden('Bearer jwt')).toBe('unavailable');
+test('fails closed as unavailable when the API errors or cannot be reached, and logs why without the token', async () => {
+	const log = vi.fn();
+	const forbidden = createTokenReviewer({allowedUser: ALLOWED, transport: reviewed(undefined, 403), log});
+	expect(await forbidden('Bearer secret-jwt')).toBe('unavailable');
 	const unreachable = createTokenReviewer({
 		allowedUser: ALLOWED,
 		transport: vi.fn(async () => {
 			throw new Error('ECONNREFUSED');
 		}),
+		log,
 	});
-	expect(await unreachable('Bearer jwt')).toBe('unavailable');
+	expect(await unreachable('Bearer secret-jwt')).toBe('unavailable');
+
+	expect(log.mock.calls).toEqual([
+		['voice TokenReview failed', 'HTTP 403'],
+		['voice TokenReview failed', 'ECONNREFUSED'],
+	]);
+	expect(JSON.stringify(log.mock.calls)).not.toContain('secret-jwt');
 });
 
-test('caches a positive result for up to 60s, per token, and never a denial', async () => {
-	let now = 0;
+test('asks the API every time: nothing is cached', async () => {
 	const transport = reviewed(good);
-	const review = createTokenReviewer({allowedUser: ALLOWED, transport, now: () => now});
-
-	await review('Bearer jwt-a');
-	now = 59_000;
-	await review('Bearer jwt-a');
-	expect(transport).toHaveBeenCalledTimes(1);
-
-	await review('Bearer jwt-b');
+	const review = createTokenReviewer({allowedUser: ALLOWED, transport});
+	await review('Bearer jwt');
+	await review('Bearer jwt');
 	expect(transport).toHaveBeenCalledTimes(2);
-
-	now = 60_001;
-	await review('Bearer jwt-a');
-	expect(transport).toHaveBeenCalledTimes(3);
-
-	const denying = reviewed({authenticated: false});
-	const strict = createTokenReviewer({allowedUser: ALLOWED, transport: denying});
-	await strict('Bearer x');
-	await strict('Bearer x');
-	expect(denying).toHaveBeenCalledTimes(2);
 });
 
 test('there is no in-cluster transport without the service-account files and API host', () => {

@@ -295,7 +295,7 @@ function buildRow(e, i) {
     const tag = document.createElement('span');
     tag.className = 'tag ' + e.kind;
     // Queued messages arrived mid-turn; worth distinguishing at a glance.
-    const who = e.kind !== 'incoming' ? '' : e.system ? 'system' : (e.thread || '').endsWith('@g.us') ? 'group' : 'adam';
+    const who = e.kind !== 'incoming' ? '' : e.system ? 'system' : e.via === 'voice' ? 'voice' : (e.thread || '').endsWith('@g.us') ? 'group' : 'adam';
     if (who) row.classList.add('from-' + who);
     tag.textContent = e.kind === 'incoming'
       ? (who + (e.queued && who === 'adam' ? '+' : ''))

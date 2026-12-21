@@ -94,8 +94,8 @@ itself.
 Answers at once: `202 {"accepted": true, "id": "voice-…"}`; `401` when the
 token is missing, invalid, not for the `personal-agent-voice` audience, or from
 another identity; `503` when the TokenReview could not be made (fails closed);
-`400` for a malformed body; `404` when the channel is off. A successful review
-is reused for up to 60 seconds per token. The reply comes later, announced on
+`400` for a malformed body; `404` when the channel is off. A failed review is
+logged with its HTTP status or error. The reply comes later, announced on
 `satellite_entity_id` with `assist_satellite.announce` through the agent's
 Home Assistant MCP server (`home-assistant__ha_call_service` on `mcpServer`).
 

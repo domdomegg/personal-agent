@@ -141,6 +141,17 @@ test('say announces on the satellite through Home Assistant and reports the repl
 	expect(onSent).toHaveBeenCalledWith('assist_satellite.kitchen');
 });
 
+test.each([
+	['an MCP error printed as a string', 'Authentication required for home-assistant. Please visit: https://example.invalid'],
+	['no output at all', undefined],
+	['an object without success', {result: 'ok'}],
+])('an announce answered with %s is an error, not a reply', async (_label, result) => {
+	const onSent = vi.fn();
+	const {voice} = channel({onSent, call: vi.fn(async () => result)});
+	await expect(voice.say('assist_satellite.kitchen', 'hi')).rejects.toThrow(/announce failed/);
+	expect(onSent).not.toHaveBeenCalled();
+});
+
 test('a failed announce is an error, and is not counted as a reply', async () => {
 	const onSent = vi.fn();
 	const {voice} = channel({onSent, call: vi.fn(async () => ({success: false, error: null, message: 'entity not found'}))});

@@ -122,8 +122,8 @@ spoken back on the satellite that heard them.
   bearer token. The service checks it with a TokenReview, made as its own service
   account, and accepts only the identity in `VOICE_ALLOWED_SA`; without that setting
   there is no channel. If the review cannot be made the request is refused with `503`
-  (fail closed); successful reviews are cached for at most 60 s per token. But anyone in earshot of a satellite can be heard, so voice is the
-  exception to S1: events say the speaker is unverified, and the agent asks itself whether
+  (fail closed) and the reason logged. But anyone in earshot of a satellite can be
+  heard, so voice is the exception to S1: events say the speaker is unverified, and the agent asks itself whether
   it would matter if someone else in the room had asked. If so it confirms on WhatsApp,
   and only a real WhatsApp message from the owner counts as the confirmation. Any
   lasting change made at a voice request (schedule, config, notes or memory, CLAUDE

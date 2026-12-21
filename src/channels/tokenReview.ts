@@ -10,7 +10,6 @@
  * Fails closed: if the API server cannot be asked, the answer is
  * 'unavailable' (the endpoint answers 503 and Home Assistant answers itself).
  */
-import {createHash} from 'node:crypto';
 import {existsSync, readFileSync} from 'node:fs';
 import {request} from 'node:https';
 
@@ -22,12 +21,10 @@ export type Verdict = 'ok' | 'denied' | 'unavailable';
 export type ReviewTransport = (body: unknown) => Promise<{status: number; body: unknown}>;
 
 export type TokenReviewerOptions = {
-	/** e.g. `system:serviceaccount:default:home-assistant`. */
+	/** e.g. `system:serviceaccount:default:ha`. */
 	allowedUser: string;
 	transport: ReviewTransport;
-	/** Positive results are reused this long, so a burst asks the API once. */
-	cacheMs?: number | undefined;
-	now?: (() => number) | undefined;
+	log?: ((message: string, detail?: unknown) => void) | undefined;
 };
 
 const SA_DIR = '/var/run/secrets/kubernetes.io/serviceaccount';
@@ -89,11 +86,12 @@ type ReviewStatus = {
 };
 
 export function createTokenReviewer(options: TokenReviewerOptions): (authorization: string | undefined) => Promise<Verdict> {
-	const cacheMs = options.cacheMs ?? 60_000;
-	const now = options.now ?? Date.now;
-	// sha256(token) -> expiry. Only positive results: a denial costs the
-	// caller nothing to retry, and caching it would gain nothing.
-	const cache = new Map<string, number>();
+	// Why the review could not be made, never the token: without this a
+	// missing RBAC binding shows up only as Home Assistant answering instead.
+	const unavailable = (detail: string): Verdict => {
+		options.log?.('voice TokenReview failed', detail);
+		return 'unavailable';
+	};
 
 	return async (authorization) => {
 		const match = /^Bearer (\S+)$/.exec(authorization ?? '');
@@ -101,44 +99,26 @@ export function createTokenReviewer(options: TokenReviewerOptions): (authorizati
 			return 'denied';
 		}
 
-		const token = match[1]!;
-		const key = createHash('sha256').update(token).digest('hex');
-		const expiry = cache.get(key);
-		if (expiry !== undefined && expiry > now()) {
-			return 'ok';
-		}
-
-		cache.delete(key);
-
 		let response: {status: number; body: unknown};
 		try {
 			response = await options.transport({
 				apiVersion: 'authentication.k8s.io/v1',
 				kind: 'TokenReview',
-				spec: {token, audiences: [VOICE_AUDIENCE]},
+				spec: {token: match[1], audiences: [VOICE_AUDIENCE]},
 			});
-		} catch {
-			return 'unavailable';
+		} catch (error) {
+			return unavailable(error instanceof Error ? error.message : String(error));
 		}
 
+		// The API answers a created review with 201; 200 is accepted too.
 		if (response.status !== 200 && response.status !== 201) {
-			return 'unavailable';
+			return unavailable(`HTTP ${response.status}`);
 		}
 
 		const status = (response.body as {status?: ReviewStatus} | undefined)?.status;
 		const ok = status?.authenticated === true
 			&& Array.isArray(status.audiences) && status.audiences.includes(VOICE_AUDIENCE)
 			&& status.user?.username === options.allowedUser;
-		if (!ok) {
-			return 'denied';
-		}
-
-		// Bounded: a handful of callers, but never let it grow without limit.
-		if (cache.size > 100) {
-			cache.clear();
-		}
-
-		cache.set(key, now() + cacheMs);
-		return 'ok';
+		return ok ? 'ok' : 'denied';
 	};
 }

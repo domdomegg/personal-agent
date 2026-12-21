@@ -44,7 +44,7 @@ export type AgentOptions = {
 	sessionExists?: boolean | undefined;
 	/**
 	 * The one Kubernetes identity allowed to send voice requests, e.g.
-	 * `system:serviceaccount:default:home-assistant` (`VOICE_ALLOWED_SA`).
+	 * `system:serviceaccount:default:ha` (`VOICE_ALLOWED_SA`).
 	 * Unset, there is no voice channel. Needs the viewer, whose port it
 	 * listens on, and the in-cluster service-account files.
 	 */
@@ -128,7 +128,7 @@ export function createAgent(options: AgentOptions): Agent {
 			log('voice channel disabled: not in cluster (no service-account token or KUBERNETES_SERVICE_HOST)');
 		} else {
 			voice = createVoiceChannel({
-				authorize: createTokenReviewer({allowedUser, transport}),
+				authorize: createTokenReviewer({allowedUser, transport, log}),
 				call,
 				onSent(threadId) {
 					holder.runner?.noteReplySent(VOICE_CHANNEL_ID, threadId);

@@ -99,8 +99,12 @@ export function createVoiceChannel(options: VoiceOptions): VoiceChannel {
 			// Announcing has no state change to wait for.
 			wait: false,
 		});
-		if (typeof response === 'object' && response !== null && (response as {success?: unknown}).success === false) {
-			throw new Error(`announce failed: ${JSON.stringify(response).slice(0, 500)}`);
+		// Only an explicit success counts. call-mcp prints MCP errors ("Unknown
+		// tool", validation errors, "Authentication required ...") as plain
+		// strings and exits 0, so anything else must not be reported as spoken:
+		// the agent would be told success and the reply-check would stand down.
+		if (typeof response !== 'object' || response === null || (response as {success?: unknown}).success !== true) {
+			throw new Error(`announce failed: ${(JSON.stringify(response) ?? String(response)).slice(0, 500)}`);
 		}
 
 		options.onSent?.(thread);
