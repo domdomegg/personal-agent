@@ -144,7 +144,7 @@ test('say announces on the satellite through Home Assistant and reports the repl
 		domain: 'assist_satellite',
 		service: 'announce',
 		entity_id: 'assist_satellite.kitchen',
-		data: {message: 'Bin day tomorrow.'},
+		data: {message: 'Bin day tomorrow.', preannounce: false},
 		wait: false,
 	});
 	expect(onSent).toHaveBeenCalledWith('assist_satellite.kitchen');
@@ -164,18 +164,18 @@ test.each([
 test('an announce that changed no satellite state (missing or unavailable satellite) is an error', async () => {
 	const onSent = vi.fn();
 	const {voice} = channel({onSent, call: vi.fn(async () => ({success: true, result: [], message: 'Successfully executed assist_satellite.announce'}))});
-	await expect(voice.say('assist_satellite.kitchen', 'hi')).rejects.toThrow(/satellite unavailable/);
+	await expect(voice.say('assist_satellite.kitchen', 'hi')).rejects.toThrow(/not confirmed/);
 
 	const other = channel({onSent, call: vi.fn(async () => spoken('assist_satellite.office'))}).voice;
-	await expect(other.say('assist_satellite.kitchen', 'hi')).rejects.toThrow(/satellite unavailable/);
+	await expect(other.say('assist_satellite.kitchen', 'hi')).rejects.toThrow(/not confirmed/);
 	expect(onSent).not.toHaveBeenCalled();
 });
 
-test('ha-mcp\'s timeout on a long announcement (partial, no result) counts as spoken', async () => {
+test('ha-mcp\'s timeout (partial, no result) is not a confirmed reply: the speaker may be stuck', async () => {
 	const onSent = vi.fn();
 	const {voice} = channel({onSent, call: vi.fn(async () => ({success: true, partial: true, message: 'timed out waiting'}))});
-	await expect(voice.say('assist_satellite.kitchen', 'a long one')).resolves.toMatch(/^voice-reply-/);
-	expect(onSent).toHaveBeenCalledWith('assist_satellite.kitchen');
+	await expect(voice.say('assist_satellite.kitchen', 'hi')).rejects.toThrow(/not confirmed/);
+	expect(onSent).not.toHaveBeenCalled();
 });
 
 test('a failed announce is an error, and is not counted as a reply', async () => {

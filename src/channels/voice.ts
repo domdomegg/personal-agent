@@ -95,7 +95,9 @@ export function createVoiceChannel(options: VoiceOptions): VoiceChannel {
 			domain: 'assist_satellite',
 			service: 'announce',
 			entity_id: thread,
-			data: {message},
+			// No chime first: on Adam's Voice PEs (test firmware, 2026-12-21) it
+			// silenced the speaker until a power cycle. Cause unknown.
+			data: {message, preannounce: false},
 			// Announcing has no state change to wait for.
 			wait: false,
 		});
@@ -107,15 +109,13 @@ export function createVoiceChannel(options: VoiceOptions): VoiceChannel {
 			throw new Error(`announce failed: ${(JSON.stringify(response) ?? String(response)).slice(0, 500)}`);
 		}
 
-		// success:true only means the service call ran. A missing or unavailable
-		// satellite changes no state, so `result` (the changed states) is empty;
-		// a real announce lists the satellite going responding -> idle. The one
-		// exception is ha-mcp's >30s timeout on a long announcement, which
-		// answers {success:true, partial:true} with no result.
-		const {result, partial} = response as {result?: unknown; partial?: unknown};
-		const changed = Array.isArray(result) && result.some((state) => (state as {entity_id?: unknown} | null)?.entity_id === thread);
-		if (!changed && !(partial === true && result === undefined)) {
-			throw new Error('announce failed: satellite unavailable');
+		// success:true only means the service call ran. A real announce lists the
+		// satellite among the changed states in `result`. A missing or unavailable
+		// one leaves it empty, and ha-mcp's 30s timeout ({partial: true}) leaves it
+		// out: that can be a long answer or a hung speaker, so it isn't confirmed.
+		const {result} = response as {result?: unknown};
+		if (!Array.isArray(result) || !result.some((state) => (state as {entity_id?: unknown} | null)?.entity_id === thread)) {
+			throw new Error('announce not confirmed: the satellite may be unavailable or stuck');
 		}
 
 		options.onSent?.(thread);

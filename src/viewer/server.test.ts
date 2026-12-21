@@ -366,7 +366,7 @@ describe('voice', () => {
 		const body = await response.json() as {success: boolean; message_id: string};
 		expect(body.success).toBe(true);
 		expect(body.message_id).toMatch(/^voice-reply-/);
-		expect(calls).toEqual([expect.objectContaining({entity_id: 'assist_satellite.kitchen', data: {message: 'Bin day tomorrow.'}})]);
+		expect(calls).toEqual([expect.objectContaining({entity_id: 'assist_satellite.kitchen', data: {message: 'Bin day tomorrow.', preannounce: false}})]);
 		expect(sent).toEqual(['assist_satellite.kitchen']);
 	});
 
